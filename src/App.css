@@ -4645,6 +4645,7 @@
   padding: 8px 10px 10px;
   cursor: pointer;
   user-select: none;
+  touch-action: manipulation;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -4759,6 +4760,7 @@
   flex: 1;
   font-weight: 800;
   letter-spacing: 0.03em;
+  touch-action: manipulation;
 }
 
 .miniGameResetBtn {

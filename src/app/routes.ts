@@ -7,6 +7,7 @@ export type Route =
   | { name: 'completed'; completionId: string }
   | { name: 'stats' }
   | { name: 'game' }
+  | { name: 'beat' }
 
 const normalizeBasePath = (basePath: string): string => {
   let normalized = (basePath || '/').trim()
@@ -32,6 +33,7 @@ export const parsePathRoute = (pathname: string, basePath: string): Route => {
   if (path === 'create') return { name: 'create' }
   if (path === 'stats') return { name: 'stats' }
   if (path === 'game') return { name: 'game' }
+  if (path === 'beat-game') return { name: 'beat' }
 
   const editMatch = path.match(/^edit\/([^/]+)$/)
   if (editMatch) return { name: 'edit', routineId: editMatch[1] }
@@ -59,6 +61,8 @@ export const toPath = (route: Route, basePath: string): string => {
         return 'stats'
       case 'game':
         return 'game'
+      case 'beat':
+        return 'beat-game'
       case 'edit':
         return `edit/${route.routineId}`
       case 'run':

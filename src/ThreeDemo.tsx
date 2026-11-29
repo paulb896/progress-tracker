@@ -2,8 +2,23 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 
 const STORAGE_KEY = 'progress-tracker:lift-minigame-enabled:v1'
 const STATS_STORAGE_KEY = 'progress-tracker:lift-minigame-stats:v2'
+const DIFF_STORAGE_KEY = 'progress-tracker:lift-minigame-diff:v1'
 
 type LiftStyle = 'ohp' | 'bench' | 'deadlift'
+type PressDifficulty = 'easy' | 'normal' | 'hard'
+
+const PRESS_DIFFICULTIES: Array<{
+  id: PressDifficulty
+  label: string
+  speedMult: number
+  zoneMult: number
+  gravityMult: number
+  tapMult: number
+}> = [
+  { id: 'easy', label: 'Easy', speedMult: 0.78, zoneMult: 1.24, gravityMult: 0.78, tapMult: 1.18 },
+  { id: 'normal', label: 'Normal', speedMult: 1.0, zoneMult: 1.0, gravityMult: 1.0, tapMult: 1.0 },
+  { id: 'hard', label: 'Hard', speedMult: 1.32, zoneMult: 0.78, gravityMult: 1.22, tapMult: 0.88 },
+]
 
 type SavedMiniGameStats = {
   bestPrLbs: number
@@ -56,11 +71,12 @@ const getPlatesForWeight = (weightLbs: number): Array<{ is25: boolean; color: st
   return plates
 }
 
-const getZoneConfig = (level: number, center: number) => {
-  const goodWidth = Math.max(0.14, 0.34 - level * 0.02)
-  const perfectWidth = Math.max(0.055, 0.11 - level * 0.005)
-  const grindPad = 0.09 // Amber sticking-point zone on each side of green
-  const speed = Math.min(3.5, 1.35 + level * 0.18)
+const getZoneConfig = (level: number, center: number, diffId: PressDifficulty) => {
+  const diff = PRESS_DIFFICULTIES.find((d) => d.id === diffId) ?? PRESS_DIFFICULTIES[1]
+  const goodWidth = Math.min(0.46, Math.max(0.11, (0.34 - level * 0.02) * diff.zoneMult))
+  const perfectWidth = Math.min(0.16, Math.max(0.045, (0.11 - level * 0.005) * diff.zoneMult))
+  const grindPad = 0.09 * diff.zoneMult // Amber sticking-point zone on each side of green
+  const speed = Math.min(4.2, (1.35 + level * 0.18) * diff.speedMult)
 
   const halfGood = goodWidth / 2
   const halfPerfect = perfectWidth / 2
@@ -76,6 +92,8 @@ const getZoneConfig = (level: number, center: number) => {
     perfectStart: clampedCenter - halfPerfect,
     perfectEnd: clampedCenter + halfPerfect,
     speed,
+    gravityMult: diff.gravityMult,
+    tapMult: diff.tapMult,
   }
 }
 
@@ -174,7 +192,13 @@ const playGymTone = (
   }
 }
 
-export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
+export function ThreeDemo({
+  theme = 'dark',
+  onOpenBeatGame,
+}: {
+  theme?: 'light' | 'dark'
+  onOpenBeatGame?: () => void
+}) {
   const [enabled, setEnabled] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY)
@@ -188,6 +212,15 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
 
   const [savedStats, setSavedStats] = useState<SavedMiniGameStats>(loadSavedStats)
   const [liftStyle, setLiftStyle] = useState<LiftStyle>('ohp')
+  const [pressDifficulty, setPressDifficulty] = useState<PressDifficulty>(() => {
+    try {
+      const saved = window.localStorage.getItem(DIFF_STORAGE_KEY)
+      if (saved === 'easy' || saved === 'normal' || saved === 'hard') return saved
+    } catch {
+      // Ignore storage errors
+    }
+    return 'normal'
+  })
   const [level, setLevel] = useState(0)
   const [streak, setStreak] = useState(0)
   const [zoneCenter, setZoneCenter] = useState(0.5)
@@ -201,7 +234,7 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
   const [statusHint, setStatusHint] = useState('Press in the green zone — amber triggers a grind!')
 
   const weightLbs = getWeightForLevel(level)
-  const zone = getZoneConfig(level, zoneCenter)
+  const zone = getZoneConfig(level, zoneCenter, pressDifficulty)
   const plates = getPlatesForWeight(weightLbs)
   const isOnFire = streak >= 3
   const currentStyle = LIFT_STYLES.find((s) => s.id === liftStyle) ?? LIFT_STYLES[0]
@@ -272,14 +305,16 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
     streak: 0,
     zoneCenter: 0.5,
     pendingNextLevel: 0,
+    difficulty: 'normal' as PressDifficulty,
     soundEnabled: false,
     bestPrLbs: savedStats.bestPrLbs,
   })
 
   useEffect(() => {
+    engineRef.current.difficulty = pressDifficulty
     engineRef.current.soundEnabled = soundEnabled
     engineRef.current.bestPrLbs = savedStats.bestPrLbs
-  }, [soundEnabled, savedStats.bestPrLbs])
+  }, [pressDifficulty, soundEnabled, savedStats.bestPrLbs])
 
   const completeLift = useCallback(
     (kind: 'perfect' | 'clean' | 'clutch') => {
@@ -374,13 +409,14 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
       const eng = engineRef.current
 
       if (eng.phase === 'READY') {
-        const cfg = getZoneConfig(eng.level, eng.zoneCenter)
+        const cfg = getZoneConfig(eng.level, eng.zoneCenter, eng.difficulty)
         eng.needlePhase += dt * cfg.speed
         eng.needlePos = (Math.sin(eng.needlePhase) + 1) * 0.5
         setNeedlePos(eng.needlePos)
       } else if (eng.phase === 'GRIND') {
+        const cfg = getZoneConfig(eng.level, eng.zoneCenter, eng.difficulty)
         // Gravity pulls the bar down while you tap fast to save the lift
-        const gravity = Math.min(0.52, 0.30 + eng.level * 0.024)
+        const gravity = Math.min(0.62, (0.30 + eng.level * 0.024) * cfg.gravityMult)
         eng.grindHeight = Math.max(0, eng.grindHeight - gravity * dt)
         setLiftHeight(eng.grindHeight)
         if (eng.grindHeight <= 0.03) {
@@ -446,7 +482,8 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
 
     // Interactive GRIND battle: rapid taps push the bar past the sticking point!
     if (eng.phase === 'GRIND') {
-      const tapPower = Math.max(0.14, 0.21 - eng.level * 0.006)
+      const cfg = getZoneConfig(eng.level, eng.zoneCenter, eng.difficulty)
+      const tapPower = Math.max(0.12, (0.21 - eng.level * 0.006) * cfg.tapMult)
       eng.grindHeight = Math.min(1, eng.grindHeight + tapPower)
       setLiftHeight(eng.grindHeight)
       playGymTone('grind', eng.soundEnabled)
@@ -459,7 +496,7 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
 
     if (eng.phase !== 'READY') return
 
-    const cfg = getZoneConfig(eng.level, eng.zoneCenter)
+    const cfg = getZoneConfig(eng.level, eng.zoneCenter, eng.difficulty)
     const pos = eng.needlePos
 
     const isPerfect = pos >= cfg.perfectStart && pos <= cfg.perfectEnd
@@ -605,23 +642,48 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
           </div>
         </div>
 
-        {/* Compact Lift Style Selector */}
-        <div className="miniGameModeTabs" role="tablist" aria-label="Select lift style">
-          {LIFT_STYLES.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={liftStyle === s.id}
-              className={`miniGameModeTab ${liftStyle === s.id ? 'is-active' : ''}`}
-              onClick={() => {
-                setLiftStyle(s.id)
-                setStatusHint(`Switched to ${s.fullName} — press in the green zone!`)
-              }}
-            >
-              {s.label}
-            </button>
-          ))}
+        {/* Lift Style & Difficulty Selectors */}
+        <div className="miniGameModeBar">
+          <div className="miniGameModeTabs" role="tablist" aria-label="Select lift style">
+            {LIFT_STYLES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                aria-selected={liftStyle === s.id}
+                className={`miniGameModeTab ${liftStyle === s.id ? 'is-active' : ''}`}
+                onClick={() => {
+                  setLiftStyle(s.id)
+                  setStatusHint(`Switched to ${s.fullName} — press in the green zone!`)
+                }}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="miniGameModeTabs miniGameDiffTabs" role="radiogroup" aria-label="Select mini-game difficulty">
+            {PRESS_DIFFICULTIES.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                role="radio"
+                aria-checked={pressDifficulty === d.id}
+                className={`miniGameModeTab ${pressDifficulty === d.id ? 'is-active' : ''}`}
+                onClick={() => {
+                  setPressDifficulty(d.id)
+                  try {
+                    window.localStorage.setItem(DIFF_STORAGE_KEY, d.id)
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  setStatusHint(`Difficulty set to ${d.label}!`)
+                }}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Clean 3-Stat HUD with Interactive Weight Adjuster */}
@@ -1033,14 +1095,26 @@ export function ThreeDemo({ theme = 'dark' }: { theme?: 'light' | 'dark' }) {
           </div>
         </div>
 
-        {/* One Big Action Button */}
-        <button
-          type="button"
-          className={`button primary miniGameLiftBtn ${isOnFire || isGrinding ? 'is-overdrive' : ''} ${isGrinding ? 'is-grinding' : ''}`}
-          onClick={handlePress}
-        >
-          {isGrinding ? `🔥 GRIND! TAP FAST!` : `▲ PRESS ${weightLbs} LBS`}
-        </button>
+        {/* Action Row */}
+        <div className="miniGameActionRow">
+          <button
+            type="button"
+            className={`button primary miniGameLiftBtn ${isOnFire || isGrinding ? 'is-overdrive' : ''} ${isGrinding ? 'is-grinding' : ''}`}
+            onClick={handlePress}
+          >
+            {isGrinding ? `🔥 GRIND! TAP FAST!` : `▲ PRESS ${weightLbs} LBS`}
+          </button>
+          {onOpenBeatGame ? (
+            <button
+              type="button"
+              className="button secondary miniGameResetBtn"
+              onClick={onOpenBeatGame}
+              title="Launch Beat Rep Agents rhythm mini-game"
+            >
+              🎵 Beat Game
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   )

@@ -9,6 +9,7 @@ import { CreateRoutineView } from './screens/CreateRoutineView'
 import { RunRoutineView } from './screens/RunRoutineView'
 import { CompletionDetailView } from './screens/CompletionDetailView'
 import { GameView } from './screens/GameView'
+import { BeatGameView } from './screens/BeatGameView'
 import { useRoutines } from './routines/useRoutines'
 import { useCompletions } from './completions/useCompletions'
 import { makeId } from './routines/id'
@@ -80,7 +81,7 @@ function App() {
   const completionForView =
     route.name === 'completed' ? completions.find((c) => c.id === route.completionId) ?? null : null
 
-  const isWide = route.name === 'run' || route.name === 'stats'
+  const isWide = route.name === 'run' || route.name === 'stats' || route.name === 'beat'
   const activeWorkoutDoneCount = activeWorkoutRoutine
     ? activeWorkoutRoutine.exercises.reduce((acc, ex) => acc + (currentWorkout?.doneByExerciseId[ex.id] ? 1 : 0), 0)
     : 0
@@ -145,6 +146,7 @@ function App() {
           onHowTo={() => navigate({ name: 'howto' })}
           onStats={() => navigate({ name: 'stats' })}
           onPlayGame={() => navigate({ name: 'game' })}
+          onPlayBeatGame={() => navigate({ name: 'beat' })}
           onEdit={(routineId) => navigate({ name: 'edit', routineId })}
           onRun={(routineId) => {
             isEndingWorkoutRef.current = false
@@ -161,7 +163,7 @@ function App() {
           }}
           headerRight={
             <div className="headerCube" aria-label="2D weight lifting mini game">
-              <ThreeDemo theme={theme} />
+              <ThreeDemo theme={theme} onOpenBeatGame={() => navigate({ name: 'beat' })} />
             </div>
           }
         />
@@ -301,6 +303,12 @@ function App() {
       {route.name === 'game' ? (
         <main className="content">
           <GameView onBack={() => navigate({ name: 'home' })} />
+        </main>
+      ) : null}
+
+      {route.name === 'beat' ? (
+        <main className="content">
+          <BeatGameView onBack={() => navigate({ name: 'home' })} />
         </main>
       ) : null}
 

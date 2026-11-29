@@ -17,6 +17,7 @@ type HomeViewProps = {
   onViewCompletion: (completionId: string) => void
   onStats: () => void
   onPlayGame: () => void
+  onPlayBeatGame: () => void
   headerRight?: React.ReactNode
 }
 
@@ -59,6 +60,7 @@ export const HomeView = ({
   onCreate,
   onHowTo,
   onPlayGame,
+  onPlayBeatGame,
   onEdit,
   onRun,
   onDelete,
@@ -243,6 +245,46 @@ export const HomeView = ({
 
                   <div className="summaryFooter homeCardFooter">
                     <span className="homeSimLaunchText">Launch Interactive Lab →</span>
+                  </div>
+                </div>
+
+                {/* Beat Rep Agents rhythm minigame element */}
+                <div
+                  className="pt-cell homeRoutineCard homeSimulatorCard"
+                  style={{ '--element-color': '#38bdf8' } as React.CSSProperties}
+                  onClick={onPlayBeatGame}
+                >
+                  <div className="pt-header">
+                    <span className="pt-number">#101</span>
+                    <span className="pt-group">RHYTHM LAB • NEW</span>
+                    <span className="homeCardRunPill">PLAY ▸</span>
+                  </div>
+
+                  <div className="homeCardMain">
+                    <div className="homeCardTile" aria-hidden="true">
+                      <span className="homeCardTileNumber">101</span>
+                      <span className="pt-symbol">Bt</span>
+                      <span className="homeCardTileMass">BEAT.FX</span>
+                    </div>
+                    <div className="homeCardBody">
+                      <span className="pt-name">Beat Rep Agents</span>
+                      <span className="pt-mass">Rhythm Tap &amp; Drag</span>
+                      <div className="homeCardTags">
+                        <span className="homeMuscleTag">Shrinking Rings</span>
+                        <span className="homeMuscleTag">Drag Sliders</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="homeExerciseFormulaList" aria-hidden="true">
+                    <div className="homeExerciseChip">
+                      <span className="homeExerciseChipSym">🎵</span>
+                      <span className="homeExerciseChipName">Tap, Drag &amp; Spin</span>
+                    </div>
+                  </div>
+
+                  <div className="summaryFooter homeCardFooter">
+                    <span className="homeSimLaunchText">Launch Beat Agents →</span>
                   </div>
                 </div>
 

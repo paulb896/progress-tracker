@@ -1,0 +1,620 @@
+.beatGamePage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-bottom: 24px;
+}
+
+.beatGameHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.beatGameHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.beatGameHeaderControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.beatGameHudBar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 0.9fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-2);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.beatGameGaugeBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.beatGameGaugeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.beatGameGaugeTrack {
+  position: relative;
+  height: 11px;
+  border-radius: 999px;
+  background: light-dark(rgba(15, 23, 42, 0.14), rgba(15, 23, 42, 0.85));
+  border: 1px solid var(--border-2);
+  overflow: hidden;
+}
+
+.beatGameGaugeFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2dd4bf, #38bdf8);
+  transition: width 0.12s ease-out;
+}
+
+.beatGameGaugeFill.is-fever {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24, #fef08a);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.7);
+}
+
+.beatGameGaugeFill.is-danger {
+  background: linear-gradient(90deg, #e11d48, #fb7185);
+}
+
+.beatGameProgressBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.beatGameProgressTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: light-dark(rgba(15, 23, 42, 0.12), rgba(15, 23, 42, 0.85));
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.beatGameProgressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #818cf8, #2dd4bf);
+  transition: width 0.1s linear;
+}
+
+.beatGameScoreGroup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.beatGameStatPill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.1;
+}
+
+.beatGameStatPill span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.beatGameStatPill strong {
+  font-size: 1.12rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.beatGameStatPill.is-combo strong {
+  color: var(--accent);
+}
+
+.beatGameStatPill.is-fever strong {
+  color: #fbbf24;
+  text-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
+}
+
+/* Main Playfield Container */
+.beatGameArena {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 900 / 560;
+  max-height: 72dvh;
+  border-radius: 24px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.12), transparent 65%),
+    linear-gradient(160deg, #070b14 0%, #0d1426 55%, #090e1c 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border-2));
+  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+.beatGameArena.is-fever {
+  border-color: rgba(251, 191, 36, 0.65);
+  box-shadow: 0 0 36px rgba(245, 158, 11, 0.22), var(--shadow-lg);
+}
+
+.beatGameCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: crosshair;
+}
+
+/* Start & Results Overlays */
+.beatGameOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(5, 9, 18, 0.8);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 4;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.beatGameCard {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 22px;
+  background: rgba(12, 19, 36, 0.94);
+  border: 1px solid rgba(45, 212, 191, 0.3);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  color: #f8fafc;
+  margin: auto;
+}
+
+.beatGameCardTitle {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+
+.beatGameCardSubtitle {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: #94a3b8;
+}
+
+.beatGameLegend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.beatGameLegendItem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.beatGameLegendIcon {
+  font-size: 1.1rem;
+}
+
+.beatGameLegendItem strong {
+  font-size: 0.8rem;
+  color: #f8fafc;
+}
+
+.beatGameLegendItem span {
+  font-size: 0.72rem;
+  line-height: 1.32;
+  color: #94a3b8;
+}
+
+.beatGameDiffSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.beatGameDiffHeading {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.beatGameDiffGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.beatGameDiffBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 11px;
+  min-height: 44px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid rgba(148, 163, 184, 0.24);
+  color: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.16s ease;
+  touch-action: manipulation;
+}
+
+.beatGameDiffBtn:hover {
+  border-color: var(--diff-color, #2dd4bf);
+}
+
+.beatGameDiffBtn.is-active {
+  border-color: var(--diff-color, #2dd4bf);
+  background: color-mix(in srgb, var(--diff-color, #2dd4bf) 18%, rgba(15, 23, 42, 0.95));
+  box-shadow: 0 0 20px color-mix(in srgb, var(--diff-color, #2dd4bf) 26%, transparent);
+}
+
+.beatGameDiffTop {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.beatGameDiffTag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--diff-color, #2dd4bf);
+}
+
+.beatGameDiffRank {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fbbf24;
+}
+
+.beatGameDiffName {
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.beatGameDiffMeta {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.beatGameStartRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.beatGameStartBtn {
+  min-height: 48px;
+  touch-action: manipulation;
+}
+
+.beatGameKeyHint {
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.beatGameKeyHint--touch {
+  display: none;
+}
+
+.beatGameKeyHint kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Results Card */
+.beatGameResultHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.beatGameGradeBadge {
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.25rem;
+  font-weight: 900;
+  background: color-mix(in srgb, var(--grade-color, #fbbf24) 18%, rgba(15, 23, 42, 0.95));
+  border: 2px solid var(--grade-color, #fbbf24);
+  color: var(--grade-color, #fbbf24);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--grade-color, #fbbf24) 35%, transparent);
+  flex-shrink: 0;
+}
+
+.beatGameResultGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.beatGameResultCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.beatGameResultCell span {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.beatGameResultCell strong {
+  font-size: 1.12rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.beatGameNewRecord {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.beatGameActionRow {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.beatGameActionRow .button {
+  flex: 1;
+  min-height: 46px;
+  touch-action: manipulation;
+}
+
+.beatGameBottomTip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 0 4px;
+  flex-wrap: wrap;
+}
+
+@media (pointer: coarse) {
+  .beatGameKeyHint--desktop {
+    display: none;
+  }
+
+  .beatGameKeyHint--touch {
+    display: inline;
+  }
+}
+
+/* Mobile Portrait Optimization: Maximize Playfield & Thumb Ergonomics */
+@media (max-width: 720px) {
+  .beatGamePage {
+    gap: 8px;
+    padding-bottom: 12px;
+  }
+
+  .beatGameHeader {
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .beatGameHeaderLeft {
+    gap: 10px;
+  }
+
+  .beatGameHeader .heroBadge {
+    display: none;
+  }
+
+  .beatGameHeader .runPageTitle {
+    font-size: 1.15rem;
+    line-height: 1.15;
+  }
+
+  .beatGameHeaderControls .button {
+    padding: 7px 11px;
+    font-size: 0.78rem;
+    min-height: 36px;
+  }
+
+  .beatGameHudBar {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'gauge stats'
+      'progress progress';
+    gap: 6px 12px;
+    padding: 9px 12px;
+    border-radius: 14px;
+  }
+
+  .beatGameGaugeBlock {
+    grid-area: gauge;
+    gap: 4px;
+  }
+
+  .beatGameScoreGroup {
+    grid-area: stats;
+    gap: 10px;
+  }
+
+  .beatGameProgressBlock {
+    grid-area: progress;
+    gap: 3px;
+  }
+
+  .beatGameProgressBlock .beatGameGaugeHeader {
+    display: none;
+  }
+
+  .beatGameProgressTrack {
+    height: 5px;
+  }
+
+  .beatGameStatPill strong {
+    font-size: 0.96rem;
+  }
+
+  .beatGameStatPill--acc {
+    display: none;
+  }
+
+  /* Tall portrait arena that fits cleanly on mobile screens without scrolling! */
+  .beatGameArena {
+    aspect-ratio: unset;
+    height: calc(100dvh - 188px);
+    min-height: 430px;
+    max-height: 680px;
+    border-radius: 18px;
+  }
+
+  .beatGameOverlay {
+    align-items: flex-start;
+    padding: 12px;
+  }
+
+  .beatGameCard {
+    gap: 11px;
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .beatGameCardTitle {
+    font-size: 1.18rem;
+  }
+
+  .beatGameCardSubtitle {
+    font-size: 0.8rem;
+  }
+
+  .beatGameLegend {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .beatGameLegendItem {
+    padding: 8px 6px;
+    text-align: center;
+    align-items: center;
+  }
+
+  .beatGameLegendItem span:last-child {
+    display: none;
+  }
+
+  .beatGameDiffGrid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .beatGameDiffBtn {
+    padding: 10px 12px;
+  }
+
+  .beatGameStartRow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .beatGameStartBtn {
+    width: 100%;
+  }
+
+  .beatGameKeyHint {
+    text-align: center;
+  }
+
+  .beatGameResultGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .beatGameBottomTip {
+    display: none;
+  }
+}

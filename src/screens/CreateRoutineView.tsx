@@ -228,10 +228,17 @@ export const CreateRoutineView = ({ initialRoutine = null, completionHistory = [
   }
 
   const routineEl = getPeriodicElement(routineName.trim() || 'New Routine')
-  const quickPresets =
-    presetMuscleFilter === 'All'
-      ? EXERCISE_PRESETS.filter((p) => p.imageUrl).slice(0, 10)
-      : EXERCISE_PRESETS.filter((p) => p.muscles?.includes(presetMuscleFilter as never)).slice(0, 10)
+  const quickPresets = React.useMemo(() => {
+    if (presetMuscleFilter === 'All') {
+      return EXERCISE_PRESETS.slice(0, 24)
+    }
+    const groupMatch: Record<string, string[]> = {
+      Legs: ['Quads', 'Hamstrings', 'Glutes', 'Calves'],
+      Arms: ['Biceps', 'Triceps'],
+    }
+    const allowed = groupMatch[presetMuscleFilter] ?? [presetMuscleFilter]
+    return EXERCISE_PRESETS.filter((p) => p.muscles?.some((m) => allowed.includes(m))).slice(0, 24)
+  }, [presetMuscleFilter])
 
   const draftStats = React.useMemo(() => {
     const muscles = new Set<string>()

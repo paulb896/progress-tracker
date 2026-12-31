@@ -12,6 +12,8 @@ export type Exercise = {
   reps?: number
   weight?: number
   timeSeconds?: number
+  restSeconds?: number
+  notes?: string
   supersetWith?: SupersetPartner
 }
 

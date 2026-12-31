@@ -1,16 +1,28 @@
 import React from 'react'
 import type { Exercise, Routine } from '../routines/types'
-import { makeId } from '../routines/id'
+import type { RoutineCompletion } from '../completions/types'
 import { resolveImageUrl } from '../app/resolveImageUrl'
 import { formatDuration } from '../app/formatDuration'
 import { EXERCISE_PRESETS, findExercisePreset, type MuscleGroup } from '../exercises/presets'
 import { getPeriodicElement } from '../app/periodicTable'
-
 import { PlateCalculatorScene } from '../components/PlateCalculatorScene'
+import {
+  AddExerciseDialog,
+  type ExercisePickerMode,
+  type InsertPosition,
+} from '../components/AddExerciseDialog'
+import {
+  buildExerciseHistoryMap,
+  computeWarmupRamp,
+  detectLivePR,
+  estimate1RM,
+  playTimerChime,
+} from '../workout/exerciseHistory'
 import './RunRoutineView.css'
 
 type RunRoutineViewProps = {
   routine: Routine
+  completions?: RoutineCompletion[]
   onBack: () => void
   onComplete: () => void
   onCancelWorkout?: () => void
@@ -31,8 +43,43 @@ type MetaPatch = Partial<{
   reps: number | undefined
   weight: number | undefined
   timeSeconds: number | undefined
+  notes: string | undefined
   supersetWeight: number | undefined
 }>
+
+type UndoAction =
+  | {
+      type: 'remove'
+      exercise: Exercise
+      index: number
+      wasDone: boolean
+      checkedSets: number[]
+    }
+  | {
+      type: 'swap'
+      exerciseId: string
+      previousExercise: Exercise
+    }
+
+type SessionToast = {
+  id: number
+  title: string
+  sub: string
+  color: string
+  kind?: 'info' | 'removed' | 'pr'
+  undoAction?: UndoAction
+}
+
+type PickerState =
+  | { open: false }
+  | { open: true; mode: 'add' }
+  | {
+      open: true
+      mode: 'swap' | 'superset'
+      exerciseId: string
+      exerciseName: string
+      initialMuscle: 'All' | MuscleGroup
+    }
 
 type PlateChip = {
   weight: number
@@ -122,7 +169,7 @@ const adjustOptionalPositiveInt = (current: number | undefined, delta: number): 
 
 const adjustOptionalPositiveNumber = (current: number | undefined, delta: number): number | undefined => {
   const base = typeof current === 'number' && Number.isFinite(current) ? current : 0
-  const next = base + delta
+  const next = Math.round((base + delta) * 10) / 10
   return next > 0 ? next : undefined
 }
 
@@ -155,7 +202,7 @@ const formatClock = (totalSeconds: number) => {
   const h = Math.floor(s / 3600)
   const m = Math.floor((s % 3600) / 60)
   const sec = s % 60
-  return `${pad2(h)}:${pad2(m)}:${pad2(sec)}`
+  return h > 0 ? `${pad2(h)}:${pad2(m)}:${pad2(sec)}` : `${pad2(m)}:${pad2(sec)}`
 }
 
 const formatRestCountdown = (totalSeconds: number) => {
@@ -179,13 +226,6 @@ const singleSetVolume = (ex: Exercise): number => {
 const exerciseVolume = (ex: Exercise): number => {
   const sets = isNum(ex.sets) ? ex.sets : 0
   return sets * singleSetVolume(ex)
-}
-
-/** Epley 1RM estimate for weighted exercises. */
-const estimate1RM = (ex: Exercise): number | null => {
-  if (!isNum(ex.weight) || ex.weight <= 0) return null
-  const reps = isNum(ex.reps) && ex.reps > 1 ? Math.min(20, ex.reps) : 1
-  return reps > 1 ? Math.round(ex.weight * (1 + reps / 30)) : Math.round(ex.weight)
 }
 
 const getSupersetImageUrls = (ex: Exercise): string[] => {
@@ -214,14 +254,14 @@ const usePrefersReducedMotion = () => {
 /* ------------------------------------------------------------------ */
 
 const ArrowLeft = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <line x1="19" y1="12" x2="5" y2="12" />
     <polyline points="12 19 5 12 12 5" />
   </svg>
 )
 
 const ChevronDown = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <polyline points="6 9 12 15 18 9" />
   </svg>
 )
@@ -232,17 +272,51 @@ const CheckIcon = ({ size = 16 }: { size?: number }) => (
   </svg>
 )
 
+const PlusIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </svg>
+)
+
+const TrashIcon = ({ size = 15 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </svg>
+)
+
+const SwapIcon = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="17 1 21 5 17 9" />
+    <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+    <polyline points="7 23 3 19 7 15" />
+    <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  </svg>
+)
+
 const ResetIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <polyline points="1 4 1 10 7 10" />
     <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
   </svg>
 )
 
 const XIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <line x1="18" y1="6" x2="6" y2="18" />
     <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+)
+
+const TimerIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="13" r="8" />
+    <path d="M12 9v4l2 2" />
+    <path d="M9 2h6" />
   </svg>
 )
 
@@ -250,7 +324,7 @@ const XIcon = () => (
 /* Sub-components                                                      */
 /* ------------------------------------------------------------------ */
 
-type ProgressGaugeProps = {
+type ProgressRingProps = {
   doneCount: number
   totalCount: number
   progress: number
@@ -259,116 +333,64 @@ type ProgressGaugeProps = {
   allDone: boolean
 }
 
-const ProgressGauge = ({
+const CompactProgressRing = ({
   doneCount,
   totalCount,
   progress,
   setsDoneCount,
   setsTotalCount,
   allDone,
-}: ProgressGaugeProps) => {
+}: ProgressRingProps) => {
   const clamped = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0
   const setsProgress = setsTotalCount > 0 ? Math.min(1, Math.max(0, setsDoneCount / setsTotalCount)) : clamped
-  // Blend exercise progress and set progress for the displayed percentage so checking individual sets gives immediate feedback
   const effectivePct = allDone
     ? 100
     : setsTotalCount > 0
       ? Math.round(setsProgress * 100)
       : Math.round(clamped * 100)
 
-  // Fixed coordinate system; CSS controls the displayed size.
-  const size = 120
-  const stroke = 8.5
-  const radius = (size - stroke) / 2 - 6
+  const size = 56
+  const stroke = 5
+  const radius = (size - stroke) / 2 - 1
   const circumference = 2 * Math.PI * radius
-  const dashOffset = circumference * (1 - clamped)
-
-  // Inner concentric ring for individual set completion
-  const innerStroke = 4.5
-  const innerRadius = radius - 10
-  const innerCircumference = 2 * Math.PI * innerRadius
-  const innerDashOffset = innerCircumference * (1 - setsProgress)
-
-  // Outer tick ring: one tick per exercise.
-  const tickRadius = size / 2 - 2
-  const ticks = Array.from({ length: Math.max(totalCount, 1) }, (_, i) => {
-    const angle = (i / Math.max(totalCount, 1)) * Math.PI * 2
-    return {
-      x: size / 2 + Math.cos(angle) * tickRadius,
-      y: size / 2 + Math.sin(angle) * tickRadius,
-      lit: i < doneCount,
-    }
-  })
+  const dashOffset = circumference * (1 - (setsTotalCount > 0 ? setsProgress : clamped))
 
   return (
     <div
-      className={allDone ? 'ses-gauge ses-gaugeDone' : 'ses-gauge'}
+      className={allDone ? 'ses-ring ses-ringDone' : 'ses-ring'}
       role="progressbar"
       aria-label="Routine progress"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={effectivePct}
     >
-      <svg className="ses-gaugeSvg" viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <svg className="ses-ringSvg" viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <defs>
-          <linearGradient id="sesGaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="sesRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="var(--ses-a)" />
             <stop offset="100%" stopColor="var(--ses-b)" />
           </linearGradient>
-          <linearGradient id="sesGaugeInnerGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="var(--ses-b)" />
-            <stop offset="100%" stopColor="var(--ses-a)" />
-          </linearGradient>
         </defs>
-        {ticks.map((t, i) => (
-          <circle key={i} className={t.lit ? 'ses-gaugeTick ses-gaugeTickLit' : 'ses-gaugeTick'} cx={t.x} cy={t.y} r={1.7} />
-        ))}
-        <circle className="ses-gaugeTrack" cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} fill="none" />
+        <circle className="ses-ringTrack" cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} fill="none" />
         <circle
-          className="ses-gaugeInnerTrack"
-          cx={size / 2}
-          cy={size / 2}
-          r={innerRadius}
-          strokeWidth={innerStroke}
-          fill="none"
-        />
-        <circle
-          className="ses-gaugeInnerValue"
-          cx={size / 2}
-          cy={size / 2}
-          r={innerRadius}
-          strokeWidth={innerStroke}
-          fill="none"
-          stroke="url(#sesGaugeInnerGrad)"
-          strokeDasharray={`${innerCircumference}`}
-          strokeDashoffset={`${innerDashOffset}`}
-        />
-        <circle
-          className="ses-gaugeValue"
+          className="ses-ringValue"
           cx={size / 2}
           cy={size / 2}
           r={radius}
           strokeWidth={stroke}
           fill="none"
-          stroke="url(#sesGaugeGrad)"
+          stroke="url(#sesRingGrad)"
           strokeDasharray={`${circumference}`}
           strokeDashoffset={`${dashOffset}`}
         />
       </svg>
-      <div className="ses-gaugeCenter" aria-hidden="true">
+      <div className="ses-ringCenter" aria-hidden="true">
         {allDone ? (
-          <span className="ses-gaugeCheck">
-            <CheckIcon size={30} />
-          </span>
+          <CheckIcon size={20} />
         ) : (
-          <>
-            <span className="ses-gaugePrimary">
-              {doneCount}
-              <span className="ses-gaugeSlash">/</span>
-              {totalCount}
-            </span>
-            <span className="ses-gaugeSecondary">{effectivePct}%</span>
-          </>
+          <span className="ses-ringText">
+            {doneCount}/{totalCount}
+          </span>
         )}
       </div>
     </div>
@@ -390,15 +412,10 @@ const ElapsedClock = ({ startedAt, frozen }: { startedAt?: string; frozen: boole
     return () => window.clearInterval(id)
   }, [frozen])
 
-  const text = formatClock((now - startMs) / 1000)
-  const [hh, mm, ss] = text.split(':')
+  const elapsedSec = Math.max(0, Math.floor((now - startMs) / 1000))
   return (
-    <time className="ses-clock" dateTime={`PT${Math.max(0, Math.floor((now - startMs) / 1000))}S`}>
-      <span>{hh}</span>
-      <span className="ses-clockSep">:</span>
-      <span>{mm}</span>
-      <span className="ses-clockSep">:</span>
-      <span className="ses-clockSec">{ss}</span>
+    <time className="ses-clockCompact" dateTime={`PT${elapsedSec}S`}>
+      {formatClock(elapsedSec)}
     </time>
   )
 }
@@ -411,7 +428,6 @@ type MetaStepperProps = {
   unit?: string
 }
 
-/** A labelled value with −/+ controls. `steps` are rendered half on each side of the value. */
 const MetaStepper = ({ label, value, steps, size = 'md', unit }: MetaStepperProps) => {
   const half = Math.floor(steps.length / 2)
   const left = steps.slice(0, half)
@@ -480,8 +496,8 @@ const ExerciseControls = ({ ex, size = 'md', onPatch, showTime = true }: Exercis
         value={isNum(ex.weight) ? ex.weight : '—'}
         steps={[
           { label: '−5', title: '-5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, -5) }), disabled: !isNum(ex.weight) || ex.weight <= 5 },
-          { label: '−1', title: '-1', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, -1) }), disabled: !isNum(ex.weight) || ex.weight <= 1 },
-          { label: '+1', title: '+1', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, 1) }) },
+          { label: '−2.5', title: '-2.5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, -2.5) }), disabled: !isNum(ex.weight) || ex.weight <= 2.5 },
+          { label: '+2.5', title: '+2.5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, 2.5) }) },
           { label: '+5', title: '+5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, 5) }) },
         ]}
       />
@@ -509,8 +525,8 @@ const SupersetWeightControl = ({ ex, onPatch }: { ex: Exercise; onPatch: (patch:
       value={isNum(w) ? w : '—'}
       steps={[
         { label: '−5', title: '-5', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, -5) }), disabled: !isNum(w) || w <= 5 },
-        { label: '−1', title: '-1', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, -1) }), disabled: !isNum(w) || w <= 1 },
-        { label: '+1', title: '+1', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, 1) }) },
+        { label: '−2.5', title: '-2.5', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, -2.5) }), disabled: !isNum(w) || w <= 2.5 },
+        { label: '+2.5', title: '+2.5', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, 2.5) }) },
         { label: '+5', title: '+5', onClick: () => onPatch({ supersetWeight: adjustOptionalPositiveNumber(w, 5) }) },
       ]}
     />
@@ -592,12 +608,12 @@ const SetCheckoffBar = ({
 }
 
 const getPlateHeightPx = (weight: number): number => {
-  if (weight >= 45) return 26
-  if (weight >= 35) return 23
-  if (weight >= 25) return 20
-  if (weight >= 10) return 16
-  if (weight >= 5) return 13
-  return 11
+  if (weight >= 45) return 24
+  if (weight >= 35) return 21
+  if (weight >= 25) return 18
+  if (weight >= 10) return 15
+  if (weight >= 5) return 12
+  return 10
 }
 
 /** 2D Barbell Plate Stack Strip for exercises >= 45 lbs */
@@ -639,7 +655,7 @@ const PlateBreakdownStrip = ({
           <span className="ses-barbellTip" />
         </div>
 
-        <span className="ses-plateStripLabel">45 lb Bar + Per Side:</span>
+        <span className="ses-plateStripLabel">Per side:</span>
         {plates.length > 0 ? (
           <div className="ses-plateChipList">
             {plates.map((p, idx) => (
@@ -653,7 +669,7 @@ const PlateBreakdownStrip = ({
             ))}
           </div>
         ) : (
-          <span className="ses-plateEmpty">Empty Bar (45 lbs)</span>
+          <span className="ses-plateEmpty">Empty bar (45 lbs)</span>
         )}
       </div>
 
@@ -674,38 +690,149 @@ const PlateBreakdownStrip = ({
           </div>
         ) : null}
         <button type="button" className="ses-linkBtn ses-plateVisBtn" onClick={onVisualize}>
-          Visualize plates ▸
+          3D Plates ▸
         </button>
       </div>
     </div>
   )
 }
 
-/** CSS-only particle burst for the "all done" moment. */
-const Burst = () => {
-  const colors = ['var(--ses-a)', 'var(--ses-b)', '#f7d794', '#ff9ff3', '#54a0ff', '#ff9f43']
-  const particles = Array.from({ length: 28 }, (_, i) => {
-    const angle = (i / 28) * 360 + (i % 2 ? 6 : -6)
-    const dist = 90 + ((i * 37) % 80)
-    return (
-      <span
-        key={i}
-        className="ses-burstParticle"
-        style={
-          {
-            '--angle': `${angle}deg`,
-            '--dist': `${dist}px`,
-            '--color': colors[i % colors.length],
-            '--delay': `${(i % 5) * 18}ms`,
-          } as React.CSSProperties
-        }
-      />
-    )
-  })
+/** Collapsible Warm-up Ramp & Estimated 1RM Guide (progressive disclosure via <details>). */
+const WarmupAnd1RMGuide = ({
+  ex,
+  onSelectWeight,
+}: {
+  ex: Exercise
+  onSelectWeight: (weight: number) => void
+}) => {
+  const [checkedWarmups, setCheckedWarmups] = React.useState<Record<number, boolean>>({})
+  const ramp = computeWarmupRamp(ex.weight)
+  const est1RM = estimate1RM(ex.weight, ex.reps)
+
+  React.useEffect(() => {
+    setCheckedWarmups({})
+  }, [ex.id])
+
+  if (!ramp.length && !est1RM) return null
+
   return (
-    <div className="ses-burst" aria-hidden="true">
-      {particles}
-    </div>
+    <details className="ses-warmupDisclosure">
+      <summary className="ses-warmupSummary">
+        <span>Warm-up ramp &amp; 1RM guide</span>
+        {est1RM ? <span className="ses-warmupSummaryBadge">Est. 1RM ~{est1RM} lbs</span> : null}
+      </summary>
+      <div className="ses-warmupBody">
+        {ramp.length > 0 ? (
+          <div className="ses-warmupGroup">
+            <span className="ses-warmupGroupLabel">Suggested warm-up sets</span>
+            <div className="ses-warmupChips">
+              {ramp.map((step, idx) => {
+                const done = !!checkedWarmups[idx]
+                return (
+                  <button
+                    key={step.label}
+                    type="button"
+                    className={`ses-warmupChip ${done ? 'is-done' : ''}`}
+                    aria-pressed={done}
+                    onClick={() =>
+                      setCheckedWarmups((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                    }
+                  >
+                    <span className="ses-warmupPct">{step.pct}%</span>
+                    <strong>{step.weight} lbs</strong>
+                    <span>× {step.reps}</span>
+                    {done ? <CheckIcon size={11} /> : null}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {est1RM ? (
+          <div className="ses-warmupGroup">
+            <span className="ses-warmupGroupLabel">Training zones (tap to load)</span>
+            <div className="ses-warmupZones">
+              {[
+                { label: '90% · Heavy (~3r)', pct: 0.9 },
+                { label: '80% · Strength (~8r)', pct: 0.8 },
+                { label: '70% · Volume (~12r)', pct: 0.7 },
+              ].map((zone) => {
+                const w = Math.max(5, Math.round((est1RM * zone.pct) / 5) * 5)
+                return (
+                  <button
+                    key={zone.label}
+                    type="button"
+                    className="ses-zoneBtn"
+                    onClick={() => onSelectWeight(w)}
+                  >
+                    <span>{zone.label}</span>
+                    <strong>{w} lbs</strong>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </details>
+  )
+}
+
+/** Native <dialog> wrapper for modals with showModal(), Esc, and light-dismiss fallback. */
+const NativeModalDialog = ({
+  open,
+  onClose,
+  className,
+  ariaLabel,
+  ariaLabelledBy,
+  children,
+}: {
+  open: boolean
+  onClose: () => void
+  className: string
+  ariaLabel?: string
+  ariaLabelledBy?: string
+  children: React.ReactNode
+}) => {
+  const ref = React.useRef<HTMLDialogElement | null>(null)
+  const pressedOutsideRef = React.useRef(false)
+
+  React.useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    if (open) {
+      if (!dialog.open) dialog.showModal()
+    } else if (dialog.open) {
+      dialog.close()
+    }
+  }, [open])
+
+  const isOutside = (e: React.PointerEvent<HTMLDialogElement>) => {
+    const dialog = ref.current
+    if (!dialog) return false
+    const r = dialog.getBoundingClientRect()
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      className={`ses-dialog ${className}`}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      onClose={onClose}
+      onPointerDown={(e) => {
+        pressedOutsideRef.current = isOutside(e)
+      }}
+      onPointerUp={(e) => {
+        if (pressedOutsideRef.current && isOutside(e)) onClose()
+        pressedOutsideRef.current = false
+      }}
+      {...({ closedby: 'any' } as Record<string, string>)}
+    >
+      {open ? children : null}
+    </dialog>
   )
 }
 
@@ -715,6 +842,7 @@ const Burst = () => {
 
 export const RunRoutineView = ({
   routine,
+  completions = [],
   onBack,
   onComplete,
   onCancelWorkout,
@@ -741,54 +869,66 @@ export const RunRoutineView = ({
 
   const [expandedByExerciseId, setExpandedByExerciseId] = React.useState<Record<string, boolean>>({})
   const [justCompletedExerciseId, setJustCompletedExerciseId] = React.useState<string | null>(null)
-  const [allDonePulse, setAllDonePulse] = React.useState(false)
   const [plateCalcExerciseId, setPlateCalcExerciseId] = React.useState<string | null>(null)
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false)
+  const [pickerState, setPickerState] = React.useState<PickerState>({ open: false })
+  const [editingSpotlightNote, setEditingSpotlightNote] = React.useState(false)
   const [dragExerciseId, setDragExerciseId] = React.useState<string | null>(null)
   const [dragOverExerciseId, setDragOverExerciseId] = React.useState<string | null>(null)
 
-  // Built-in Rest Timer state
+  // Built-in Rest Timer state + sound toggle
   const [restSecondsRemaining, setRestSecondsRemaining] = React.useState(0)
   const [restTotalSeconds, setRestTotalSeconds] = React.useState(60)
   const [autoRestEnabled, setAutoRestEnabled] = React.useState(false)
+  const [soundEnabled, setSoundEnabled] = React.useState(true)
+  const [showRestControls, setShowRestControls] = React.useState(false)
+  const prevRestRef = React.useRef(0)
 
-  // Live Set Checkoff Toast feedback
-  const [sessionToast, setSessionToast] = React.useState<{
-    id: number
-    title: string
-    sub: string
-    color: string
-  } | null>(null)
+  // Non-blocking status / undo toast
+  const [sessionToast, setSessionToast] = React.useState<SessionToast | null>(null)
+  const [toastPaused, setToastPaused] = React.useState(false)
 
-  // Interactive Hold Timer for timed exercises (or custom holds) in Spotlight
+  // Interactive Hold Timer for timed exercises in Spotlight
   const [holdRemainingSec, setHoldRemainingSec] = React.useState<number | null>(null)
   const [holdTotalSec, setHoldTotalSec] = React.useState<number>(45)
   const [holdRunning, setHoldRunning] = React.useState(false)
 
-  // Sequence filter & mid-session quick-add
+  // Sequence filter
   const [sequenceFilter, setSequenceFilter] = React.useState<'all' | 'remaining' | 'done'>('all')
-  const [showQuickAdd, setShowQuickAdd] = React.useState(false)
-  const [quickAddName, setQuickAddName] = React.useState('')
-  const [quickAddSets, setQuickAddSets] = React.useState('3')
-  const [quickAddReps, setQuickAddReps] = React.useState('10')
-  const [quickAddWeight, setQuickAddWeight] = React.useState('')
 
   const reducedMotion = usePrefersReducedMotion()
 
-  const routineElement = React.useMemo(
-    () => getPeriodicElement(routine.name || 'Workout'),
-    [routine.name]
+  // Historical performance & PR lookup across all completed sessions
+  const historyMap = React.useMemo(
+    () => buildExerciseHistoryMap(completions),
+    [completions]
   )
 
-  const triggerToast = React.useCallback((title: string, sub: string, color: string) => {
-    setSessionToast({ id: Date.now(), title, sub, color })
-  }, [])
+  const triggerToast = React.useCallback(
+    (
+      title: string,
+      sub: string,
+      color: string,
+      options?: { kind?: 'info' | 'removed' | 'pr'; undoAction?: UndoAction }
+    ) => {
+      setSessionToast({
+        id: Date.now(),
+        title,
+        sub,
+        color,
+        kind: options?.kind ?? 'info',
+        undoAction: options?.undoAction,
+      })
+    },
+    []
+  )
 
   React.useEffect(() => {
-    if (!sessionToast) return
-    const t = window.setTimeout(() => setSessionToast(null), 3200)
+    if (!sessionToast || toastPaused) return
+    const duration = sessionToast.undoAction ? 7000 : 3200
+    const t = window.setTimeout(() => setSessionToast(null), duration)
     return () => window.clearTimeout(t)
-  }, [sessionToast])
+  }, [sessionToast, toastPaused])
 
   // Helper to get effective checked sets for an exercise
   const getCheckedSetsForExercise = React.useCallback(
@@ -817,9 +957,20 @@ export const RunRoutineView = ({
   const nextUndoneId = nextUndone?.id ?? null
   const nextUndoneTime = nextUndone?.timeSeconds
 
-  // Reset hold timer when spotlight exercise changes
+  // Count how many exercises in this session beat historical PRs
+  const sessionPRCount = React.useMemo(() => {
+    let count = 0
+    for (const ex of routine.exercises) {
+      const hist = historyMap.get(ex.name.trim().toLowerCase())
+      if (detectLivePR(ex, hist).isAnyPR) count += 1
+    }
+    return count
+  }, [historyMap, routine.exercises])
+
+  // Reset hold timer & spotlight note editor when spotlight exercise changes
   React.useEffect(() => {
     setHoldRunning(false)
+    setEditingSpotlightNote(false)
     if (nextUndoneId && isNum(nextUndoneTime) && nextUndoneTime > 0) {
       setHoldTotalSec(nextUndoneTime)
       setHoldRemainingSec(nextUndoneTime)
@@ -828,48 +979,24 @@ export const RunRoutineView = ({
     }
   }, [nextUndoneId, nextUndoneTime])
 
-  // Calculate volume including partial set progress!
+  // Volume & sets metrics
   const completedVolume = routine.exercises.reduce((acc, ex) => {
-    if (doneByExerciseId[ex.id]) {
-      return acc + exerciseVolume(ex)
-    }
+    if (doneByExerciseId[ex.id]) return acc + exerciseVolume(ex)
     const checkedCount = getCheckedSetsForExercise(ex).length
-    if (checkedCount > 0) {
-      return acc + checkedCount * singleSetVolume(ex)
-    }
+    if (checkedCount > 0) return acc + checkedCount * singleSetVolume(ex)
     return acc
   }, 0)
 
-  const plannedVolume = routine.exercises.reduce((acc, ex) => acc + exerciseVolume(ex), 0)
-  const volumeProgressPct = plannedVolume > 0 ? Math.min(100, Math.round((completedVolume / plannedVolume) * 100)) : 0
-
-  const totalSetsPlanned = routine.exercises.reduce(
-    (acc, ex) => acc + getTargetSets(ex),
-    0
-  )
+  const totalSetsPlanned = routine.exercises.reduce((acc, ex) => acc + getTargetSets(ex), 0)
   const totalSetsCompleted = routine.exercises.reduce(
     (acc, ex) => acc + getCheckedSetsForExercise(ex).length,
     0
   )
-  const setsProgressPct = totalSetsPlanned > 0 ? Math.min(100, Math.round((totalSetsCompleted / totalSetsPlanned) * 100)) : 0
-
-  // Muscle radar across the routine
-  const routineMuscleStatus = React.useMemo(() => {
-    const map = new Map<MuscleGroup, { total: number; done: number }>()
-    for (const ex of routine.exercises) {
-      const muscles = findExercisePreset(ex.name)?.muscles ?? []
-      const isExDone = !!doneByExerciseId[ex.id]
-      for (const m of muscles) {
-        const prev = map.get(m) ?? { total: 0, done: 0 }
-        map.set(m, { total: prev.total + 1, done: prev.done + (isExDone ? 1 : 0) })
-      }
-    }
-    return Array.from(map.entries())
-  }, [routine.exercises, doneByExerciseId])
 
   const startRestTimer = React.useCallback((seconds: number) => {
     setRestTotalSeconds(seconds)
     setRestSecondsRemaining(seconds)
+    setShowRestControls(true)
   }, [])
 
   React.useEffect(() => {
@@ -879,6 +1006,15 @@ export const RunRoutineView = ({
     }, 1000)
     return () => window.clearInterval(id)
   }, [restSecondsRemaining])
+
+  // Detect rest timer finishing (1 -> 0) and chime + notify
+  React.useEffect(() => {
+    if (prevRestRef.current > 0 && restSecondsRemaining === 0) {
+      if (soundEnabled) playTimerChime('rest')
+      triggerToast('Rest complete', 'Ready for your next set!', 'var(--ses-a)')
+    }
+    prevRestRef.current = restSecondsRemaining
+  }, [restSecondsRemaining, soundEnabled, triggerToast])
 
   // Persist individual checked sets
   React.useEffect(() => {
@@ -900,10 +1036,15 @@ export const RunRoutineView = ({
       if (ex) {
         const el = getPeriodicElement(ex.name)
         const vol = Math.round(exerciseVolume(ex))
+        const pr = detectLivePR(ex, historyMap.get(ex.name.trim().toLowerCase()))
+        if (pr.isAnyPR && soundEnabled) {
+          playTimerChime('pr')
+        }
         triggerToast(
-          `✓ ${ex.name} Completed!`,
-          vol > 0 ? `${targetSets} sets cleared · +${numberFormatter.format(vol)} lbs moved` : `${targetSets} sets cleared`,
-          el.color
+          pr.isAnyPR ? `🏆 New PR on ${ex.name}!` : `Completed ${ex.name}`,
+          vol > 0 ? `${targetSets} sets · ${numberFormatter.format(vol)} lbs` : `${targetSets} sets done`,
+          pr.isAnyPR ? '#f59e0b' : el.color,
+          { kind: pr.isAnyPR ? 'pr' : 'info' }
         )
         if (autoRestEnabled) {
           startRestTimer(restTotalSeconds || 60)
@@ -919,7 +1060,7 @@ export const RunRoutineView = ({
     setDoneByExerciseId((prev) => ({ ...prev, [exerciseId]: nextChecked }))
   }
 
-  // Toggle an individual set (and auto-complete or un-complete the exercise when all sets are checked/unchecked!)
+  // Toggle an individual set
   const toggleIndividualSet = React.useCallback(
     (ex: Exercise, setNumber: number) => {
       const targetSets = getTargetSets(ex)
@@ -940,10 +1081,15 @@ export const RunRoutineView = ({
         setDoneByExerciseId((prev) => ({ ...prev, [ex.id]: true }))
         const el = getPeriodicElement(ex.name)
         const vol = Math.round(exerciseVolume(ex))
+        const pr = detectLivePR(ex, historyMap.get(ex.name.trim().toLowerCase()))
+        if (pr.isAnyPR && soundEnabled) {
+          playTimerChime('pr')
+        }
         triggerToast(
-          `🔥 ${ex.name} — All ${targetSets} Sets Cleared!`,
-          vol > 0 ? `+${numberFormatter.format(vol)} lbs total exercise volume` : 'Ready for next exercise in sequence',
-          el.color
+          pr.isAnyPR ? `🏆 New PR on ${ex.name}!` : `Completed ${ex.name}`,
+          vol > 0 ? `All ${targetSets} sets · ${numberFormatter.format(vol)} lbs` : `All ${targetSets} sets done`,
+          pr.isAnyPR ? '#f59e0b' : el.color,
+          { kind: pr.isAnyPR ? 'pr' : 'info' }
         )
         if (autoRestEnabled) {
           startRestTimer(restTotalSeconds || 60)
@@ -952,10 +1098,9 @@ export const RunRoutineView = ({
         setDoneByExerciseId((prev) => ({ ...prev, [ex.id]: false }))
       } else if (!exists) {
         const el = getPeriodicElement(ex.name)
-        const setVol = Math.round(singleSetVolume(ex))
         triggerToast(
-          `⚡ ${ex.name} · Set ${setNumber} Logged (${nextList.length}/${targetSets})`,
-          setVol > 0 ? `+${numberFormatter.format(setVol)} lbs set volume` : `${targetSets - nextList.length} sets remaining`,
+          `${ex.name} · Set ${setNumber} logged`,
+          `${nextList.length} of ${targetSets} sets complete`,
           el.color
         )
         if (autoRestEnabled) {
@@ -963,10 +1108,18 @@ export const RunRoutineView = ({
         }
       }
     },
-    [autoRestEnabled, doneByExerciseId, getCheckedSetsForExercise, restTotalSeconds, startRestTimer, triggerToast]
+    [
+      autoRestEnabled,
+      doneByExerciseId,
+      getCheckedSetsForExercise,
+      historyMap,
+      restTotalSeconds,
+      soundEnabled,
+      startRestTimer,
+      triggerToast,
+    ]
   )
 
-  // Log the next unchecked set on the active exercise
   const checkNextSetForExercise = React.useCallback(
     (ex: Exercise) => {
       const targetSets = getTargetSets(ex)
@@ -986,6 +1139,7 @@ export const RunRoutineView = ({
     if (!holdRunning || holdRemainingSec === null) return
     if (holdRemainingSec <= 0) {
       setHoldRunning(false)
+      if (soundEnabled) playTimerChime('hold')
       if (nextUndone) {
         checkNextSetForExercise(nextUndone)
         setHoldRemainingSec(holdTotalSec)
@@ -996,34 +1150,184 @@ export const RunRoutineView = ({
       setHoldRemainingSec((prev) => (prev !== null ? Math.max(0, prev - 1) : null))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [checkNextSetForExercise, holdRunning, holdRemainingSec, holdTotalSec, nextUndone])
+  }, [checkNextSetForExercise, holdRunning, holdRemainingSec, holdTotalSec, nextUndone, soundEnabled])
 
-  const handleQuickAddExercise = (e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = quickAddName.trim()
-    if (!trimmed) return
-    const preset = findExercisePreset(trimmed)
-    const setsNum = Number(quickAddSets)
-    const repsNum = Number(quickAddReps)
-    const weightNum = Number(quickAddWeight)
-    const newEx: Exercise = {
-      id: makeId(),
-      name: trimmed,
-      imageUrls: preset?.imageUrl ? [preset.imageUrl] : undefined,
-      sets: Number.isFinite(setsNum) && setsNum > 0 ? Math.trunc(setsNum) : 3,
-      reps: Number.isFinite(repsNum) && repsNum > 0 ? Math.trunc(repsNum) : undefined,
-      weight: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : undefined,
-    }
-    onUpdateRoutine({
-      ...routine,
-      exercises: [...routine.exercises, newEx],
+  // Add exercise from picker dialog
+  const handleAddExercise = React.useCallback(
+    (newEx: Exercise, position: InsertPosition) => {
+      const nextList = [...routine.exercises]
+      if (position === 'next' && nextIndex >= 0) {
+        nextList.splice(nextIndex + 1, 0, newEx)
+      } else {
+        nextList.push(newEx)
+      }
+      onUpdateRoutine({ ...routine, exercises: nextList })
+      if (sequenceFilter === 'done') {
+        setSequenceFilter('all')
+      }
+    },
+    [nextIndex, onUpdateRoutine, routine, sequenceFilter]
+  )
+
+  // Handle swap or superset pairing from picker dialog
+  const handlePickerSelectReplacement = React.useCallback(
+    (name: string, imageUrl?: string) => {
+      if (!pickerState.open || pickerState.mode === 'add') return
+      const target = routine.exercises.find((e) => e.id === pickerState.exerciseId)
+      if (!target) return
+
+      if (pickerState.mode === 'swap') {
+        const previousExercise = { ...target }
+        const nextExercises = routine.exercises.map((ex) =>
+          ex.id === target.id
+            ? {
+                ...ex,
+                name,
+                imageUrls: imageUrl ? [imageUrl] : undefined,
+              }
+            : ex
+        )
+        onUpdateRoutine({ ...routine, exercises: nextExercises })
+        triggerToast(
+          `Swapped to "${name}"`,
+          `Replaced ${previousExercise.name} — sets & load kept`,
+          'var(--ses-b)',
+          {
+            kind: 'info',
+            undoAction: { type: 'swap', exerciseId: target.id, previousExercise },
+          }
+        )
+      } else if (pickerState.mode === 'superset') {
+        const nextExercises = routine.exercises.map((ex) =>
+          ex.id === target.id
+            ? {
+                ...ex,
+                supersetWith: {
+                  name,
+                  imageUrls: imageUrl ? [imageUrl] : undefined,
+                },
+              }
+            : ex
+        )
+        onUpdateRoutine({ ...routine, exercises: nextExercises })
+        triggerToast(
+          `Paired superset: ${name}`,
+          `Supersetting with ${target.name}`,
+          'var(--ses-warn)'
+        )
+      }
+    },
+    [onUpdateRoutine, pickerState, routine, triggerToast]
+  )
+
+  const openSwapPicker = React.useCallback((ex: Exercise) => {
+    const preset = findExercisePreset(ex.name)
+    const primaryMuscle: 'All' | MuscleGroup = preset?.muscles?.[0] ?? 'All'
+    setPickerState({
+      open: true,
+      mode: 'swap',
+      exerciseId: ex.id,
+      exerciseName: ex.name,
+      initialMuscle: primaryMuscle,
     })
-    const el = getPeriodicElement(trimmed)
-    triggerToast(`+ Added ${trimmed}`, 'Appended to active workout sequence', el.color)
-    setQuickAddName('')
-    setQuickAddWeight('')
-    setShowQuickAdd(false)
-  }
+  }, [])
+
+  const openSupersetPicker = React.useCallback((ex: Exercise) => {
+    setPickerState({
+      open: true,
+      mode: 'superset',
+      exerciseId: ex.id,
+      exerciseName: ex.name,
+      initialMuscle: 'All',
+    })
+  }, [])
+
+  // Remove exercise instantly with safe Undo
+  const removeExercise = React.useCallback(
+    (exerciseId: string) => {
+      const idx = routine.exercises.findIndex((e) => e.id === exerciseId)
+      if (idx < 0) return
+      const target = routine.exercises[idx]!
+
+      const nextExercises = routine.exercises.filter((e) => e.id !== exerciseId)
+      onUpdateRoutine({ ...routine, exercises: nextExercises })
+
+      setDoneByExerciseId((prev) => {
+        if (!prev[exerciseId]) return prev
+        const copy = { ...prev }
+        delete copy[exerciseId]
+        return copy
+      })
+      setDoneSetsByExerciseId((prev) => {
+        if (!prev[exerciseId]) return prev
+        const copy = { ...prev }
+        delete copy[exerciseId]
+        return copy
+      })
+      setExpandedByExerciseId((prev) => {
+        if (!prev[exerciseId]) return prev
+        const copy = { ...prev }
+        delete copy[exerciseId]
+        return copy
+      })
+      if (plateCalcExerciseId === exerciseId) {
+        setPlateCalcExerciseId(null)
+      }
+
+      triggerToast(
+        `Removed "${target.name}"`,
+        'Removed from this active session',
+        '#fb7185',
+        {
+          kind: 'removed',
+          undoAction: {
+            type: 'remove',
+            exercise: target,
+            index: idx,
+            wasDone: !!doneByExerciseId[exerciseId],
+            checkedSets: doneSetsByExerciseId[exerciseId] ?? [],
+          },
+        }
+      )
+    },
+    [doneByExerciseId, doneSetsByExerciseId, onUpdateRoutine, plateCalcExerciseId, routine, triggerToast]
+  )
+
+  const handleUndo = React.useCallback(
+    (undo: UndoAction) => {
+      if (undo.type === 'remove') {
+        const copy = [...routine.exercises]
+        if (!copy.some((e) => e.id === undo.exercise.id)) {
+          const insertAt = Math.min(undo.index, copy.length)
+          copy.splice(insertAt, 0, undo.exercise)
+          onUpdateRoutine({ ...routine, exercises: copy })
+        }
+        if (undo.wasDone) {
+          setDoneByExerciseId((prev) => ({ ...prev, [undo.exercise.id]: true }))
+        }
+        if (undo.checkedSets.length > 0) {
+          setDoneSetsByExerciseId((prev) => ({ ...prev, [undo.exercise.id]: undo.checkedSets }))
+        }
+      } else if (undo.type === 'swap') {
+        const nextExercises = routine.exercises.map((ex) =>
+          ex.id === undo.exerciseId ? undo.previousExercise : ex
+        )
+        onUpdateRoutine({ ...routine, exercises: nextExercises })
+      }
+      setSessionToast(null)
+    },
+    [onUpdateRoutine, routine]
+  )
+
+  const removeSupersetFromExercise = React.useCallback(
+    (exerciseId: string) => {
+      const nextExercises = routine.exercises.map((ex) =>
+        ex.id === exerciseId ? { ...ex, supersetWith: undefined } : ex
+      )
+      onUpdateRoutine({ ...routine, exercises: nextExercises })
+    },
+    [onUpdateRoutine, routine]
+  )
 
   const setExpanded = (exerciseId: string, expanded: boolean) => {
     setExpandedByExerciseId((prev) => {
@@ -1169,24 +1473,10 @@ export const RunRoutineView = ({
     return () => window.clearTimeout(t)
   }, [justCompletedExerciseId])
 
-  React.useEffect(() => {
-    if (!allDone) return
-    setAllDonePulse(true)
-    const t = window.setTimeout(() => setAllDonePulse(false), 1600)
-    return () => window.clearTimeout(t)
-  }, [allDone])
-
-  // Escape closes any open modal; Space logs next set; R starts 60s rest timer.
+  // Keyboard shortcuts when no dialog is open: Space logs next set, R starts 60s rest, A opens Add Exercise
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (showCancelConfirm || plateCalcExerciseId !== null) {
-          setShowCancelConfirm(false)
-          setPlateCalcExerciseId(null)
-        }
-        return
-      }
-      if (showCancelConfirm || plateCalcExerciseId !== null) return
+      if (showCancelConfirm || plateCalcExerciseId !== null || pickerState.open) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (
@@ -1204,11 +1494,14 @@ export const RunRoutineView = ({
       } else if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault()
         startRestTimer(60)
+      } else if ((e.key === 'a' || e.key === 'A') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        setPickerState({ open: true, mode: 'add' })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [checkNextSetForExercise, nextUndone, plateCalcExerciseId, showCancelConfirm, startRestTimer])
+  }, [checkNextSetForExercise, nextUndone, pickerState.open, plateCalcExerciseId, showCancelConfirm, startRestTimer])
 
   const nextElement = nextUndone ? getPeriodicElement(nextUndone.name) : null
   const nextImage = nextUndone?.imageUrls?.[0] ? resolveImageUrl(nextUndone.imageUrls[0]) : null
@@ -1217,86 +1510,86 @@ export const RunRoutineView = ({
   const nextUncheckedSetNum = nextUndone
     ? Array.from({ length: nextTargetSets }, (_, idx) => idx + 1).find((n) => !nextCheckedSets.includes(n)) ?? 1
     : 1
+  const nextHistory = nextUndone ? historyMap.get(nextUndone.name.trim().toLowerCase()) : undefined
+  const nextPR = nextUndone ? detectLivePR(nextUndone, nextHistory) : { isWeightPR: false, is1RMPR: false, isAnyPR: false }
+
   const filteredExercises = React.useMemo(() => {
-    return routine.exercises.map((ex, originalIndex) => ({ ex, originalIndex })).filter(({ ex }) => {
-      if (sequenceFilter === 'remaining') return !doneByExerciseId[ex.id]
-      if (sequenceFilter === 'done') return !!doneByExerciseId[ex.id]
-      return true
-    })
+    return routine.exercises
+      .map((ex, originalIndex) => ({ ex, originalIndex }))
+      .filter(({ ex }) => {
+        if (sequenceFilter === 'remaining') return !doneByExerciseId[ex.id]
+        if (sequenceFilter === 'done') return !!doneByExerciseId[ex.id]
+        return true
+      })
   }, [routine.exercises, sequenceFilter, doneByExerciseId])
+
+  const existingExerciseNames = React.useMemo(
+    () => routine.exercises.map((e) => e.name),
+    [routine.exercises]
+  )
+
+  const plateCalcExercise =
+    plateCalcExerciseId !== null
+      ? routine.exercises.find((e) => e.id === plateCalcExerciseId) ?? null
+      : null
+
+  const pickerMode: ExercisePickerMode = pickerState.open ? pickerState.mode : 'add'
+  const pickerTargetName =
+    pickerState.open && pickerState.mode !== 'add' ? pickerState.exerciseName : undefined
+  const pickerInitialMuscle: 'All' | MuscleGroup =
+    pickerState.open && pickerState.mode !== 'add' ? pickerState.initialMuscle : 'All'
 
   return (
     <div className={allDone ? 'session sessionAllDone' : 'session'}>
-      {/* ── Header ─────────────────────────────────────────────── */}
+      {/* ── Clean Top Header ───────────────────────────────────── */}
       <header className="ses-header">
         <button type="button" className="ses-iconBtn" onClick={onBack} aria-label="Go back">
           <ArrowLeft />
         </button>
 
-        <div className="ses-headerIdentity">
-          <div
-            className="ses-headerElementTile"
-            style={{ '--element-color': routineElement.color } as React.CSSProperties}
-            aria-hidden="true"
-          >
-            <span className="ses-headerElementNum">#{routineElement.atomicNumber}</span>
-            <span className="ses-headerElementSym">{routineElement.symbol}</span>
-            <span className="ses-headerElementMass">{routineElement.mass}</span>
+        <div className="ses-titleBlock">
+          <div className="ses-badge">
+            <span className="ses-liveDot" aria-hidden="true" />
+            Active Session
           </div>
-
-          <div className="ses-titleBlock">
-            <div className="ses-badgeRow">
-              <div className="ses-badge">
-                <span className="ses-liveDot" aria-hidden="true" />
-                Active Session
-              </div>
-              <span className="ses-formulaCode">
-                FORMULA #{routineElement.atomicNumber} • {routineElement.groupName.toUpperCase()}
-              </span>
-            </div>
-            <h1 className="ses-title">{routine.name}</h1>
-
-            {routineMuscleStatus.length > 0 ? (
-              <div className="ses-muscleRadar" aria-label="Targeted muscle groups">
-                {routineMuscleStatus.map(([muscle, info]) => {
-                  const isCleared = info.done === info.total
-                  return (
-                    <span
-                      key={muscle}
-                      className={`ses-radarChip ${isCleared ? 'is-cleared' : info.done > 0 ? 'is-partial' : ''}`}
-                    >
-                      {isCleared ? '✓ ' : ''}
-                      {muscle}
-                      <small>{info.done}/{info.total}</small>
-                    </span>
-                  )
-                })}
-              </div>
-            ) : null}
-          </div>
+          <h1 className="ses-title">{routine.name}</h1>
         </div>
 
         <div className="ses-headerActions">
           <button
             type="button"
+            className="ses-primaryOutlineBtn"
+            onClick={() => setPickerState({ open: true, mode: 'add' })}
+            title="Add an exercise to this session (shortcut: A)"
+          >
+            <PlusIcon size={15} />
+            Add exercise
+          </button>
+          <button
+            type="button"
             className="ses-ghostBtn"
             onClick={reset}
             disabled={doneCount === 0 && totalSetsCompleted === 0}
+            title="Uncheck all sets and exercises"
           >
             <ResetIcon />
             Reset
           </button>
-          <button type="button" className="ses-ghostBtn ses-ghostBtnDanger" onClick={cancelWorkout}>
+          <button
+            type="button"
+            className="ses-ghostBtn ses-ghostBtnDanger"
+            onClick={cancelWorkout}
+          >
             <XIcon />
-            Cancel workout
+            Cancel
           </button>
         </div>
       </header>
 
-      {/* ── Mission-control hero ───────────────────────────────── */}
-      <section className={allDonePulse ? 'ses-hero ses-heroFlash' : 'ses-hero'} aria-label="Session progress">
-        <div className="ses-heroGauge">
-          <ProgressGauge
+      {/* ── Compact Sticky Session Bar ─────────────────────────── */}
+      <section className="ses-bar" aria-label="Session progress">
+        <div className="ses-barLeft">
+          <CompactProgressRing
             doneCount={doneCount}
             totalCount={totalCount}
             progress={progress}
@@ -1304,68 +1597,110 @@ export const RunRoutineView = ({
             setsTotalCount={totalSetsPlanned}
             allDone={allDone}
           />
-          {allDonePulse && !reducedMotion ? <Burst /> : null}
-        </div>
 
-        <div className="ses-heroMain">
-          <div className="ses-stats">
-            <div className="ses-stat ses-statClock">
-              <span className="ses-statLabel">
-                <span className="ses-recDot" aria-hidden="true" />
-                Elapsed Telemetry
-              </span>
+          <div className="ses-barMetrics">
+            <div className="ses-metric">
+              <span className="ses-statLabel">Elapsed</span>
               <ElapsedClock startedAt={startedAt} frozen={allDone} />
             </div>
 
-            <div className="ses-stat">
-              <span className="ses-statLabel">Volume Moved</span>
-              <span className="ses-statValue">
-                {numberFormatter.format(Math.round(completedVolume))}
-                <span className="ses-statUnit">lbs</span>
-              </span>
-              {plannedVolume > 0 ? (
-                <>
-                  <span className="ses-statSub">
-                    of {numberFormatter.format(Math.round(plannedVolume))} lbs ({volumeProgressPct}%)
-                  </span>
-                  <div className="ses-statMiniBar" aria-hidden="true">
-                    <div className="ses-statMiniFill" style={{ width: `${volumeProgressPct}%` }} />
-                  </div>
-                </>
-              ) : null}
-            </div>
-
-            <div className="ses-stat">
-              <span className="ses-statLabel">Sets Cleared</span>
-              <span className="ses-statValue">
+            <div className="ses-metric">
+              <span className="ses-statLabel">Sets</span>
+              <span className="ses-metricVal">
                 {totalSetsCompleted}
-                <span className="ses-statUnit">/ {totalSetsPlanned}</span>
+                <span className="ses-metricSub">/{totalSetsPlanned}</span>
               </span>
-              <span className="ses-statSub">{setsProgressPct}% set volume</span>
-              <div className="ses-statMiniBar" aria-hidden="true">
-                <div className="ses-statMiniFill" style={{ width: `${setsProgressPct}%` }} />
+            </div>
+
+            {completedVolume > 0 ? (
+              <div className="ses-metric ses-metricVol">
+                <span className="ses-statLabel">Volume</span>
+                <span className="ses-metricVal">
+                  {numberFormatter.format(Math.round(completedVolume))}
+                  <span className="ses-metricSub"> lbs</span>
+                </span>
               </div>
-            </div>
+            ) : null}
 
-            <div className="ses-stat">
-              <span className="ses-statLabel">Remaining</span>
-              <span className="ses-statValue">{remainingCount}</span>
-              <span className="ses-statSub">{remainingCount === 1 ? 'exercise left' : 'exercises left'}</span>
-            </div>
+            {sessionPRCount > 0 ? (
+              <div className="ses-metric ses-metricPr">
+                <span className="ses-statLabel">Live PRs</span>
+                <span className="ses-metricVal ses-prText">🏆 {sessionPRCount}</span>
+              </div>
+            ) : null}
           </div>
+        </div>
 
-          {/* Rest Timer Bar + Quick Presets */}
-          <div className="ses-restToolbar" aria-label="Rest timer controls">
-            <span className="ses-restLabel">⏱ Rest Timer</span>
+        <div className="ses-barRight">
+          {/* Compact Rest Timer Toggle / Active Countdown */}
+          {restSecondsRemaining > 0 ? (
+            <div className="ses-restPillActive" aria-label="Active rest timer">
+              <TimerIcon />
+              <span className="ses-restCountdown">{formatRestCountdown(restSecondsRemaining)}</span>
+              <button
+                type="button"
+                className="ses-restMiniBtn"
+                onClick={() => {
+                  setRestSecondsRemaining((s) => s + 15)
+                  setRestTotalSeconds((t) => Math.max(t, restSecondsRemaining + 15))
+                }}
+              >
+                +15s
+              </button>
+              <button
+                type="button"
+                className="ses-restMiniBtn"
+                onClick={() => setRestSecondsRemaining(0)}
+              >
+                Skip
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={`ses-restToggleBtn ${showRestControls ? 'is-open' : ''}`}
+              onClick={() => setShowRestControls((v) => !v)}
+              aria-expanded={showRestControls}
+              title="Rest timer controls (shortcut: R for 60s)"
+            >
+              <TimerIcon />
+              <span>Rest{autoRestEnabled ? ' · Auto' : ''}</span>
+            </button>
+          )}
+
+          <div className="ses-barCta">
+            <button
+              type="button"
+              className={allDone ? 'ses-completeBtn ses-completeBtnReady' : 'ses-completeBtn'}
+              onClick={handleCompleteWorkout}
+              disabled={!allDone}
+            >
+              <span className="ses-completeBtnShine" aria-hidden="true" />
+              <CheckIcon size={15} />
+              Complete routine
+            </button>
+            <span className="ses-ctaHint" aria-live="polite">
+              {totalCount === 0
+                ? 'Add an exercise'
+                : allDone
+                  ? 'Ready to save!'
+                  : `${remainingCount} left`}
+            </span>
+          </div>
+        </div>
+
+        {/* Expandable Rest Timer Drawer */}
+        {showRestControls ? (
+          <div className="ses-restDrawer" aria-label="Rest timer presets">
             <div className="ses-restPresets">
-              {[30, 60, 90, 120].map((sec) => (
+              {[30, 60, 90, 120, 180].map((sec) => (
                 <button
                   key={sec}
                   type="button"
                   className={`ses-restPresetBtn ${restSecondsRemaining > 0 && restTotalSeconds === sec ? 'is-active' : ''}`}
                   onClick={() => startRestTimer(sec)}
                 >
-                  {sec === 120 ? '2m' : `${sec}s`}
+                  {sec >= 120 ? `${sec / 60}m` : `${sec}s`}
                 </button>
               ))}
               <button
@@ -1373,185 +1708,260 @@ export const RunRoutineView = ({
                 className={`ses-autoRestBtn ${autoRestEnabled ? 'is-active' : ''}`}
                 onClick={() => setAutoRestEnabled((v) => !v)}
                 aria-pressed={autoRestEnabled}
-                title="Automatically start recovery timer whenever you check off a set"
+                title="Automatically start rest timer after logging a set"
               >
-                ⚡ Auto-Rest {autoRestEnabled ? 'ON' : 'OFF'}
+                Auto-rest: {autoRestEnabled ? 'On' : 'Off'}
               </button>
-            </div>
-
-            {restSecondsRemaining > 0 ? (
-              <div className="ses-restActiveStrip">
-                <span className="ses-restCountdown">{formatRestCountdown(restSecondsRemaining)}</span>
-                <div className="ses-restTrack" aria-hidden="true">
-                  <div
-                    className="ses-restFill"
-                    style={{ width: `${Math.min(100, (restSecondsRemaining / Math.max(1, restTotalSeconds)) * 100)}%` }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="ses-restExtendBtn"
-                  onClick={() => {
-                    setRestSecondsRemaining((s) => s + 15)
-                    setRestTotalSeconds((t) => Math.max(t, restSecondsRemaining + 15))
-                  }}
-                >
-                  +15s
-                </button>
-                <button
-                  type="button"
-                  className="ses-restSkipBtn"
-                  onClick={() => setRestSecondsRemaining(0)}
-                >
-                  Skip
-                </button>
-              </div>
-            ) : (
-              <span className="ses-restIdleHint">
-                {autoRestEnabled
-                  ? 'Auto-Rest armed: checking any set will start a 60s countdown'
-                  : 'Tap a preset or press R between sets to start recovery countdown'}
-              </span>
-            )}
-          </div>
-
-          {totalCount ? (
-            <nav className="ses-rail" aria-label="Exercise completion tracker">
-              {routine.exercises.map((ex, i) => {
-                const done = !!doneByExerciseId[ex.id]
-                const isNext = nextUndone?.id === ex.id
-                const el = getPeriodicElement(ex.name)
-                const exSetsDone = getCheckedSetsForExercise(ex).length
-                const exSetsTotal = getTargetSets(ex)
-                const cls = done ? 'ses-railSeg ses-railSegDone' : isNext ? 'ses-railSeg ses-railSegNext' : 'ses-railSeg'
-                return (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    className={cls}
-                    style={{ '--element-color': el.color, '--i': i } as React.CSSProperties}
-                    onClick={() => jumpTo(ex.id)}
-                    title={`${pad2(i + 1)} · ${ex.name} (${exSetsDone}/${exSetsTotal} sets)${done ? ' ✓' : ''}`}
-                    aria-label={`Jump to ${ex.name}`}
-                  >
-                    <span className="ses-railStep" aria-hidden="true">{pad2(i + 1)}</span>
-                    <span className="ses-railSym" aria-hidden="true">{el.symbol}</span>
-                    <span className="ses-railSets" aria-hidden="true">
-                      {exSetsDone}/{exSetsTotal}
-                    </span>
-                  </button>
-                )
-              })}
-            </nav>
-          ) : null}
-        </div>
-
-        <div className="ses-heroCta">
-          <button
-            type="button"
-            className={allDone ? 'ses-completeBtn ses-completeBtnReady' : 'ses-completeBtn'}
-            onClick={handleCompleteWorkout}
-            disabled={!allDone}
-          >
-            <span className="ses-completeBtnShine" aria-hidden="true" />
-            <CheckIcon />
-            Complete routine
-          </button>
-          <span className="ses-ctaHint" aria-live="polite">
-            {allDone ? 'All exercises done — log it!' : `${remainingCount} to go`}
-          </span>
-        </div>
-      </section>
-
-      {/* ── Live Set Checkoff Telemetry Toast ──────────────────── */}
-      {sessionToast ? (
-        <div
-          className="ses-toastBanner"
-          style={{ '--toast-color': sessionToast.color } as React.CSSProperties}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="ses-toastText">
-            <strong className="ses-toastTitle">{sessionToast.title}</strong>
-            <span className="ses-toastSub">{sessionToast.sub}</span>
-          </div>
-          <div className="ses-toastActions">
-            {restSecondsRemaining <= 0 ? (
               <button
                 type="button"
-                className="ses-toastRestBtn"
-                onClick={() => startRestTimer(60)}
+                className={`ses-autoRestBtn ${soundEnabled ? 'is-active' : ''}`}
+                onClick={() => setSoundEnabled((v) => !v)}
+                aria-pressed={soundEnabled}
+                title="Play chime & vibrate when rest or hold timer ends"
               >
-                ⏱ Rest 60s
+                {soundEnabled ? '🔔 Chime' : '🔕 Muted'}
               </button>
+            </div>
+            {restSecondsRemaining > 0 ? (
+              <div className="ses-restTrack" aria-hidden="true">
+                <div
+                  className="ses-restFill"
+                  style={{
+                    width: `${Math.min(100, (restSecondsRemaining / Math.max(1, restTotalSeconds)) * 100)}%`,
+                  }}
+                />
+              </div>
             ) : null}
-            <button
-              type="button"
-              className="ses-toastDismissBtn"
-              onClick={() => setSessionToast(null)}
-              aria-label="Dismiss notification"
-            >
-              ✕
-            </button>
           </div>
-        </div>
+        ) : null}
+      </section>
+
+      {/* ── Quick Exercise Jump Strip (non-sticky, scrollable) ── */}
+      {totalCount > 1 ? (
+        <nav className="ses-rail" aria-label="Jump to exercise">
+          {routine.exercises.map((ex, i) => {
+            const done = !!doneByExerciseId[ex.id]
+            const isNext = nextUndone?.id === ex.id
+            const el = getPeriodicElement(ex.name)
+            const exSetsDone = getCheckedSetsForExercise(ex).length
+            const exSetsTotal = getTargetSets(ex)
+            const cls = done
+              ? 'ses-railSeg ses-railSegDone'
+              : isNext
+                ? 'ses-railSeg ses-railSegNext'
+                : 'ses-railSeg'
+            return (
+              <button
+                key={ex.id}
+                type="button"
+                className={cls}
+                style={{ '--element-color': el.color } as React.CSSProperties}
+                onClick={() => jumpTo(ex.id)}
+                title={`${i + 1}. ${ex.name} (${exSetsDone}/${exSetsTotal} sets)${done ? ' ✓' : ''}`}
+                aria-label={`Jump to ${ex.name}`}
+              >
+                <span className="ses-railStep" aria-hidden="true">{i + 1}</span>
+                <span className="ses-railName">{ex.name}</span>
+                <span className="ses-railSets" aria-hidden="true">
+                  {done ? '✓' : `${exSetsDone}/${exSetsTotal}`}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
       ) : null}
 
-      {/* ── Now training spotlight / completion card ───────────── */}
-      {nextUndone && nextElement ? (
+      {/* ── Spotlight / Finale / Empty State ───────────────────── */}
+      {totalCount === 0 ? (
+        <section className="ses-emptyState" aria-label="Empty session">
+          <div className="ses-emptyIcon" aria-hidden="true">
+            <PlusIcon size={28} />
+          </div>
+          <h2 className="ses-emptyTitle">No exercises in this session</h2>
+          <p className="ses-emptySub">
+            Add exercises from the 235+ exercise library or type your own to get started.
+          </p>
+          <button
+            type="button"
+            className="ses-markBtn ses-emptyCta"
+            onClick={() => setPickerState({ open: true, mode: 'add' })}
+          >
+            <PlusIcon size={18} />
+            Add exercise
+          </button>
+        </section>
+      ) : nextUndone && nextElement ? (
         <section
           className="ses-spotlight"
           style={{ '--element-color': nextElement.color } as React.CSSProperties}
-          aria-label="Now training"
+          aria-label="Current exercise"
         >
-          <div className="ses-spotGlow" aria-hidden="true" />
-          <div className="ses-tile" aria-hidden="true">
-            <div className="ses-tileTop">
-              <span className="ses-tileNum">{nextElement.atomicNumber}</span>
-              <span className="ses-tileGroup">{nextElement.groupName}</span>
-            </div>
-            <span className="ses-tileSym">{nextElement.symbol}</span>
-            <span className="ses-tileName">{nextUndone.name}</span>
-            <span className="ses-tileMass">{nextElement.mass}</span>
-          </div>
-
           <div className="ses-spotBody">
             <div className="ses-spotEyebrow">
               <span className="ses-spotEyebrowDot" aria-hidden="true" />
-              Now training
-              <span className="ses-spotCount">
-                STEP {pad2(nextIndex + 1)} / {pad2(totalCount)}
-              </span>
+              <span>Up now · Exercise {nextIndex + 1} of {totalCount}</span>
+              <div className="ses-spotQuickTools">
+                <button
+                  type="button"
+                  className="ses-spotSubtleAction"
+                  onClick={() => openSwapPicker(nextUndone)}
+                  aria-label={`Swap ${nextUndone.name}`}
+                  title="Machine taken? Swap to an alternative exercise"
+                >
+                  <SwapIcon size={12} />
+                  Swap
+                </button>
+                <button
+                  type="button"
+                  className="ses-spotSubtleAction"
+                  onClick={() => setEditingSpotlightNote((v) => !v)}
+                  aria-expanded={editingSpotlightNote}
+                  title="Add or edit form cues and machine setup notes"
+                >
+                  📝 Note
+                </button>
+                {holdRemainingSec === null ? (
+                  <button
+                    type="button"
+                    className="ses-spotSubtleAction"
+                    onClick={() => {
+                      const defaultSec =
+                        isNum(nextUndone.timeSeconds) && nextUndone.timeSeconds > 0
+                          ? nextUndone.timeSeconds
+                          : 45
+                      setHoldTotalSec(defaultSec)
+                      setHoldRemainingSec(defaultSec)
+                    }}
+                  >
+                    ⏱ Hold
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ses-spotSubtleAction ses-spotRemoveAction"
+                  onClick={() => removeExercise(nextUndone.id)}
+                  aria-label={`Remove ${nextUndone.name} from spotlight`}
+                  title={`Remove ${nextUndone.name}`}
+                >
+                  <TrashIcon size={13} />
+                  Remove
+                </button>
+              </div>
             </div>
-            <h2 className="ses-spotTitle">
-              {nextUndone.name}
-              {nextUndone.supersetWith?.name ? (
-                <span className="ses-supersetTag">⚡ + {nextUndone.supersetWith.name}</span>
-              ) : null}
-            </h2>
-            {(() => {
-              const spotMuscles = findExercisePreset(nextUndone.name)?.muscles ?? []
-              const spotVol = Math.round(exerciseVolume(nextUndone))
-              const spot1RM = estimate1RM(nextUndone)
-              if (!spotMuscles.length && spotVol <= 0 && !spot1RM) return null
-              return (
-                <div className="ses-spotMuscleRow">
-                  {spotMuscles.map((m) => (
-                    <span key={m} className="ses-musclePill">{m}</span>
-                  ))}
-                  {spotVol > 0 ? (
-                    <span className="ses-volPill">{numberFormatter.format(spotVol)} lbs target</span>
+
+            <div className="ses-spotTitleRow">
+              <h2 className="ses-spotTitle">
+                {nextUndone.name}
+                {nextUndone.supersetWith?.name ? (
+                  <span className="ses-supersetTag">⚡ + {nextUndone.supersetWith.name}</span>
+                ) : null}
+              </h2>
+
+              <div className="ses-spotBadgesRow">
+                {nextPR.isAnyPR ? (
+                  <span className="ses-prBadge" title="Exceeds your previous all-time best!">
+                    🏆 New {nextPR.isWeightPR ? 'Weight' : '1RM'} PR
+                  </span>
+                ) : null}
+                {(findExercisePreset(nextUndone.name)?.muscles ?? []).map((m) => (
+                  <span key={m} className="ses-musclePill">{m}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* Previous Performance + 1-Tap Progressive Overload Strip */}
+            {nextHistory?.last ? (
+              <div className="ses-historyBar" aria-label="Previous performance and progressive overload">
+                <span className="ses-historyText">
+                  <strong>Last time:</strong>{' '}
+                  {isNum(nextHistory.last.sets) ? `${nextHistory.last.sets}×` : ''}
+                  {isNum(nextHistory.last.reps) ? `${nextHistory.last.reps}` : '—'}
+                  {isNum(nextHistory.last.weight) ? ` @ ${nextHistory.last.weight} lbs` : ''}
+                  {isNum(nextHistory.last.timeSeconds)
+                    ? ` · ${formatDuration(nextHistory.last.timeSeconds)}`
+                    : ''}
+                  {nextHistory.bestWeight ? ` · Best ${nextHistory.bestWeight} lbs` : ''}
+                </span>
+                <div className="ses-overloadBtns">
+                  {isNum(nextHistory.last.weight) &&
+                  (!isNum(nextUndone.weight) || nextUndone.weight <= nextHistory.last.weight) ? (
+                    <button
+                      type="button"
+                      className="ses-overloadBtn"
+                      onClick={() =>
+                        updateExerciseMeta(nextUndone.id, {
+                          weight: nextHistory.last!.weight! + 5,
+                        })
+                      }
+                      title="Progressive overload: bump weight +5 lbs over last session"
+                    >
+                      +5 lbs ({nextHistory.last.weight + 5})
+                    </button>
                   ) : null}
-                  {spot1RM ? (
-                    <span className="ses-1rmPill" title="Estimated 1-Rep Max (Epley formula)">
-                      🏆 1RM ~{numberFormatter.format(spot1RM)} lbs
-                    </span>
+                  {isNum(nextHistory.last.reps) &&
+                  (!isNum(nextUndone.reps) || nextUndone.reps <= nextHistory.last.reps) ? (
+                    <button
+                      type="button"
+                      className="ses-overloadBtn"
+                      onClick={() =>
+                        updateExerciseMeta(nextUndone.id, {
+                          reps: nextHistory.last!.reps! + 1,
+                        })
+                      }
+                      title="Progressive overload: add 1 rep over last session"
+                    >
+                      +1 rep ({nextHistory.last.reps + 1})
+                    </button>
                   ) : null}
                 </div>
-              )
-            })()}
+              </div>
+            ) : null}
 
-            {/* Always-Visible Interactive Set Checkoff Bar */}
+            {/* Pinned Form Cue / Setup Note */}
+            {nextUndone.notes && !editingSpotlightNote ? (
+              <button
+                type="button"
+                className="ses-noteDisplay"
+                onClick={() => setEditingSpotlightNote(true)}
+                title="Click to edit note"
+              >
+                <span aria-hidden="true">📝</span>
+                <span>{nextUndone.notes}</span>
+              </button>
+            ) : null}
+
+            {editingSpotlightNote ? (
+              <div className="ses-noteEditor">
+                <label htmlFor={`spot-note-${nextUndone.id}`} className="ses-srOnly">
+                  Exercise notes for {nextUndone.name}
+                </label>
+                <input
+                  id={`spot-note-${nextUndone.id}`}
+                  type="text"
+                  className="ses-noteInput"
+                  placeholder="Form cue or machine setup (e.g., Seat 4, pause at bottom)..."
+                  value={nextUndone.notes ?? ''}
+                  onChange={(e) =>
+                    updateExerciseMeta(nextUndone.id, {
+                      notes: e.target.value || undefined,
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') setEditingSpotlightNote(false)
+                  }}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="ses-noteSaveBtn"
+                  onClick={() => setEditingSpotlightNote(false)}
+                >
+                  Done
+                </button>
+              </div>
+            ) : null}
+
+            {/* Interactive Set Checkoff Pills */}
             <SetCheckoffBar
               ex={nextUndone}
               checkedSets={nextCheckedSets}
@@ -1564,11 +1974,11 @@ export const RunRoutineView = ({
               variant="spotlight"
             />
 
-            {/* Interactive Set Hold Timer for timed exercises or on-demand holds */}
+            {/* Hold Timer (shown when timed or opened) */}
             {holdRemainingSec !== null ? (
               <div className="ses-holdTimerBar" aria-label="Interactive set hold timer">
                 <div className="ses-holdTimerInfo">
-                  <span className="ses-holdTimerLabel">⏱ Hold Timer</span>
+                  <span className="ses-holdTimerLabel">Hold Timer</span>
                   <span className="ses-holdTimerValue">{formatRestCountdown(holdRemainingSec)}</span>
                   <div className="ses-holdTimerTrack" aria-hidden="true">
                     <div
@@ -1585,7 +1995,7 @@ export const RunRoutineView = ({
                     className={`ses-holdActionBtn ${holdRunning ? 'is-running' : ''}`}
                     onClick={() => setHoldRunning((r) => !r)}
                   >
-                    {holdRunning ? '⏸ Pause' : '▶ Start Hold'}
+                    {holdRunning ? 'Pause' : 'Start'}
                   </button>
                   <button
                     type="button"
@@ -1595,12 +2005,13 @@ export const RunRoutineView = ({
                       setHoldRemainingSec(holdTotalSec)
                     }}
                   >
-                    ↺ Reset
+                    Reset
                   </button>
                 </div>
               </div>
             ) : null}
 
+            {/* Clean inline Sets / Reps / Weight controls */}
             <div className="ses-spotControls">
               <ExerciseControls
                 ex={nextUndone}
@@ -1616,10 +2027,15 @@ export const RunRoutineView = ({
               onSelectWeight={(w) => updateExerciseMeta(nextUndone.id, { weight: w })}
             />
 
+            <WarmupAnd1RMGuide
+              ex={nextUndone}
+              onSelectWeight={(w) => updateExerciseMeta(nextUndone.id, { weight: w })}
+            />
+
             {afterNext ? (
               <div className="ses-spotThenRow">
                 <div className="ses-spotThen">
-                  Up Next: <span className="ses-spotThenName">{afterNext.name}</span>
+                  Next up: <span className="ses-spotThenName">{afterNext.name}</span>
                   {isNum(afterNext.sets) && isNum(afterNext.reps) ? (
                     <span className="ses-spotThenMeta">
                       {' '}· {afterNext.sets}×{afterNext.reps}
@@ -1632,13 +2048,12 @@ export const RunRoutineView = ({
                   className="ses-swapNextBtn"
                   onClick={swapWithAfterNext}
                   aria-label={`Swap ${nextUndone.name} with ${afterNext.name}`}
-                  title={`Defer ${nextUndone.name} and train ${afterNext.name} now`}
                 >
-                  ⇄ Swap Order
+                  ⇄ Do next instead
                 </button>
               </div>
             ) : (
-              <div className="ses-spotThen">Final exercise in sequence — finish strong!</div>
+              <div className="ses-spotThen">Final exercise in this session</div>
             )}
           </div>
 
@@ -1646,572 +2061,595 @@ export const RunRoutineView = ({
             {nextImage ? (
               <div className="ses-spotImage">
                 <img src={nextImage} alt={`${nextUndone.name} reference`} />
-                <span className="ses-spotImageBadge">{nextElement.symbol} · #{nextElement.atomicNumber}</span>
               </div>
-            ) : (
-              <div className="ses-spotBlueprint" aria-hidden="true">
-                <span className="ses-spotBlueprintCode">ELEMENT #{nextElement.atomicNumber}</span>
-                <span className="ses-spotBlueprintSym">{nextElement.symbol}</span>
-                <span className="ses-spotBlueprintGroup">{nextElement.groupName}</span>
-              </div>
-            )}
+            ) : null}
 
             <button
               type="button"
-              className="ses-nextSetBtn"
+              className="ses-markBtn"
               onClick={() => checkNextSetForExercise(nextUndone)}
               title="Shortcut: Spacebar"
             >
-              <span>✓ Log Set {nextUncheckedSetNum} of {nextTargetSets}</span>
+              <CheckIcon size={17} />
+              <span>Log Set {nextUncheckedSetNum} of {nextTargetSets}</span>
               <kbd className="ses-kbd" aria-hidden="true">Space</kbd>
             </button>
 
-            <button type="button" className="ses-markBtn" onClick={() => toggle(nextUndone.id)}>
-              <CheckIcon size={18} />
-              Mark complete
+            <button
+              type="button"
+              className="ses-secondaryActionBtn"
+              onClick={() => toggle(nextUndone.id)}
+            >
+              Mark exercise done
             </button>
-            {isNum(nextUndone.weight) && nextUndone.weight >= 45 ? (
-              <button type="button" className="ses-linkBtn" onClick={() => setPlateCalcExerciseId(nextUndone.id)}>
-                Visualize plates
-              </button>
-            ) : null}
-            {holdRemainingSec === null ? (
-              <button
-                type="button"
-                className="ses-linkBtn"
-                onClick={() => {
-                  const defaultSec = isNum(nextUndone.timeSeconds) && nextUndone.timeSeconds > 0 ? nextUndone.timeSeconds : 45
-                  setHoldTotalSec(defaultSec)
-                  setHoldRemainingSec(defaultSec)
-                }}
-              >
-                ⏱ Open hold timer
-              </button>
-            ) : null}
           </div>
         </section>
       ) : allDone ? (
-        <section className="ses-finale" aria-label="Session summary">
+        <section className="ses-finale" aria-label="Session complete">
           <div className="ses-finaleIcon" aria-hidden="true">
-            <CheckIcon size={34} />
+            <CheckIcon size={28} />
           </div>
           <div className="ses-finaleText">
-            <span className="ses-finaleBadge">ALL EXERCISES SYNTHESIZED • 100% YIELD</span>
-            <h2 className="ses-finaleTitle">Reaction complete</h2>
+            <h2 className="ses-finaleTitle">
+              Workout complete!{sessionPRCount > 0 ? ` 🏆 ${sessionPRCount} PR${sessionPRCount > 1 ? 's' : ''}` : ''}
+            </h2>
             <p className="ses-finaleSub">
-              {totalCount} {totalCount === 1 ? 'exercise' : 'exercises'} · {totalSetsCompleted} sets cleared ·{' '}
-              {numberFormatter.format(Math.round(completedVolume))} lbs moved. Log it to save this session to your history.
+              {totalCount} {totalCount === 1 ? 'exercise' : 'exercises'} · {totalSetsCompleted} sets
+              {completedVolume > 0 ? ` · ${numberFormatter.format(Math.round(completedVolume))} lbs moved` : ''}.
+              Save your session or add another exercise.
             </p>
           </div>
-          <button
-            type="button"
-            className="ses-completeBtn ses-completeBtnReady ses-finaleCtaBtn"
-            onClick={handleCompleteWorkout}
-          >
-            <span className="ses-completeBtnShine" aria-hidden="true" />
-            <CheckIcon />
-            Log & Save Session
-          </button>
+          <div className="ses-finaleActions">
+            <button
+              type="button"
+              className="ses-completeBtn ses-completeBtnReady ses-finaleCtaBtn"
+              onClick={handleCompleteWorkout}
+            >
+              <span className="ses-completeBtnShine" aria-hidden="true" />
+              <CheckIcon size={15} />
+              Save session
+            </button>
+            <button
+              type="button"
+              className="ses-ghostBtn"
+              onClick={() => setPickerState({ open: true, mode: 'add' })}
+            >
+              <PlusIcon size={15} />
+              Add bonus exercise
+            </button>
+          </div>
         </section>
       ) : null}
 
-      {/* ── Sequence ───────────────────────────────────────────── */}
-      <section className="ses-sequence" aria-label="Exercises">
-        <div className="ses-sectionHead">
-          <div className="ses-sectionTitleGroup">
-            <h2 className="ses-sectionTitle">Sequence</h2>
-            {totalCount > 1 ? (
-              <div className="ses-filterTabs" role="group" aria-label="Filter exercise sequence">
-                <button
-                  type="button"
-                  className={`ses-filterTab ${sequenceFilter === 'all' ? 'is-active' : ''}`}
-                  onClick={() => setSequenceFilter('all')}
-                >
-                  All <small>{totalCount}</small>
-                </button>
-                <button
-                  type="button"
-                  className={`ses-filterTab ${sequenceFilter === 'remaining' ? 'is-active' : ''}`}
-                  onClick={() => setSequenceFilter('remaining')}
-                >
-                  Remaining <small>{remainingCount}</small>
-                </button>
-                <button
-                  type="button"
-                  className={`ses-filterTab ${sequenceFilter === 'done' ? 'is-active' : ''}`}
-                  onClick={() => setSequenceFilter('done')}
-                >
-                  Done <small>{doneCount}</small>
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <div className="ses-sectionRight">
-            <span className="ses-sectionMeta">
-              {doneCount} / {totalCount} completed · {totalSetsCompleted} / {totalSetsPlanned} sets
-              {totalCount > 1 ? ' · Drag or ↑↓ to reorder' : ''}
-            </span>
-            {totalCount > 0 ? (
+      {/* ── Exercise Sequence List ─────────────────────────────── */}
+      {totalCount > 0 ? (
+        <section className="ses-sequence" aria-label="Exercises">
+          <div className="ses-sectionHead">
+            <div className="ses-sectionTitleGroup">
+              <h2 className="ses-sectionTitle">Exercises</h2>
+              {totalCount > 1 ? (
+                <div className="ses-filterTabs" role="group" aria-label="Filter exercises">
+                  <button
+                    type="button"
+                    className={`ses-filterTab ${sequenceFilter === 'all' ? 'is-active' : ''}`}
+                    onClick={() => setSequenceFilter('all')}
+                  >
+                    All <small>{totalCount}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ses-filterTab ${sequenceFilter === 'remaining' ? 'is-active' : ''}`}
+                    onClick={() => setSequenceFilter('remaining')}
+                  >
+                    Left <small>{remainingCount}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ses-filterTab ${sequenceFilter === 'done' ? 'is-active' : ''}`}
+                    onClick={() => setSequenceFilter('done')}
+                  >
+                    Done <small>{doneCount}</small>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="ses-sectionRight">
+              <button
+                type="button"
+                className="ses-sectionAddBtn"
+                onClick={() => setPickerState({ open: true, mode: 'add' })}
+              >
+                <PlusIcon size={14} />
+                Add exercise
+              </button>
               <button
                 type="button"
                 className="ses-expandAllBtn"
                 onClick={toggleExpandAll}
               >
-                {allExpanded ? 'Collapse all' : 'Expand all'}
+                {allExpanded ? 'Collapse all' : 'Edit all'}
               </button>
-            ) : null}
+            </div>
           </div>
-        </div>
 
-        <div className="ses-list">
-          {filteredExercises.map(({ ex, originalIndex: i }) => {
-            const checked = !!doneByExerciseId[ex.id]
-            const justDone = checked && justCompletedExerciseId === ex.id
-            const isNext = nextUndone?.id === ex.id
-            const expanded = !!expandedByExerciseId[ex.id]
-            const isDragging = dragExerciseId === ex.id
-            const isDragOver = dragOverExerciseId === ex.id && dragExerciseId !== ex.id
-            const el = getPeriodicElement(ex.name)
-            const exMuscles = findExercisePreset(ex.name)?.muscles ?? []
-            const exVol = Math.round(exerciseVolume(ex))
-            const ex1RM = estimate1RM(ex)
-            const checkedSets = getCheckedSetsForExercise(ex)
-            const thumbUrl = ex.imageUrls?.[0] ? resolveImageUrl(ex.imageUrls[0]) : null
-            const isSuperset = !!ex.supersetWith?.name
-            const supersetUrls = isSuperset ? getSupersetImageUrls(ex) : []
-            const supersetThumbUrl = supersetUrls[0] ? resolveImageUrl(supersetUrls[0]) : null
+          {filteredExercises.length === 0 ? (
+            <div className="ses-filterEmpty">
+              No exercises in “{sequenceFilter === 'remaining' ? 'Left' : 'Done'}”.{' '}
+              <button type="button" className="ses-linkBtn" onClick={() => setSequenceFilter('all')}>
+                Show all exercises
+              </button>
+            </div>
+          ) : (
+            <div className="ses-list">
+              {filteredExercises.map(({ ex, originalIndex: i }) => {
+                const checked = !!doneByExerciseId[ex.id]
+                const justDone = checked && justCompletedExerciseId === ex.id
+                const isNext = nextUndone?.id === ex.id
+                const expanded = !!expandedByExerciseId[ex.id]
+                const isDragging = dragExerciseId === ex.id
+                const isDragOver = dragOverExerciseId === ex.id && dragExerciseId !== ex.id
+                const el = getPeriodicElement(ex.name)
+                const checkedSets = getCheckedSetsForExercise(ex)
+                const thumbUrl = ex.imageUrls?.[0] ? resolveImageUrl(ex.imageUrls[0]) : null
+                const isSuperset = !!ex.supersetWith?.name
+                const supersetUrls = isSuperset ? getSupersetImageUrls(ex) : []
+                const exHistory = historyMap.get(ex.name.trim().toLowerCase())
+                const exPR = detectLivePR(ex, exHistory)
 
-            const rowClass = [
-              'ses-row',
-              checked && 'ses-rowDone',
-              justDone && 'ses-rowJustDone',
-              isNext && 'ses-rowNext',
-              expanded && 'ses-rowExpanded',
-              isDragging && 'ses-rowDragging',
-              isDragOver && 'ses-rowDragOver',
-            ]
-              .filter(Boolean)
-              .join(' ')
+                const rowClass = [
+                  'ses-row',
+                  checked && 'ses-rowDone',
+                  justDone && 'ses-rowJustDone',
+                  isNext && 'ses-rowNext',
+                  expanded && 'ses-rowExpanded',
+                  isDragging && 'ses-rowDragging',
+                  isDragOver && 'ses-rowDragOver',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
 
-            const setsText = getTargetSets(ex)
-            const rowSetPct = setsText > 0 ? Math.min(100, Math.round((checkedSets.length / setsText) * 100)) : 0
-            const repsText = isNum(ex.reps) ? ex.reps : '—'
-            const weightText = isNum(ex.weight) ? ex.weight : '—'
-            const ssWeightText = isNum(ex.supersetWith?.weight) ? ex.supersetWith.weight : '—'
+                const setsText = getTargetSets(ex)
+                const rowSetPct = setsText > 0 ? Math.min(100, Math.round((checkedSets.length / setsText) * 100)) : 0
+                const metaParts: string[] = []
+                metaParts.push(`${setsText} × ${isNum(ex.reps) ? ex.reps : '—'}`)
+                if (isNum(ex.weight)) {
+                  metaParts.push(
+                    isSuperset && isNum(ex.supersetWith?.weight)
+                      ? `${ex.weight} / ${ex.supersetWith.weight} lbs`
+                      : `${ex.weight} lbs`
+                  )
+                }
+                if (isNum(ex.timeSeconds)) {
+                  metaParts.push(formatDuration(ex.timeSeconds))
+                }
 
-            return (
-              <article
-                key={ex.id}
-                id={`ses-row-${ex.id}`}
-                className={rowClass}
-                style={{ '--element-color': el.color, '--i': i } as React.CSSProperties}
-                draggable={totalCount > 1}
-                onDragStart={(e) => {
-                  setDragExerciseId(ex.id)
-                  e.dataTransfer.effectAllowed = 'move'
-                  try {
-                    e.dataTransfer.setData('text/plain', ex.id)
-                  } catch {
-                    // Ignore in environments that restrict setData
-                  }
-                }}
-                onDragOver={(e) => {
-                  if (!dragExerciseId || dragExerciseId === ex.id) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  if (dragOverExerciseId !== ex.id) {
-                    setDragOverExerciseId(ex.id)
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dragOverExerciseId === ex.id) {
-                    setDragOverExerciseId(null)
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  const sourceId = dragExerciseId || e.dataTransfer.getData('text/plain')
-                  setDragExerciseId(null)
-                  setDragOverExerciseId(null)
-                  if (sourceId && sourceId !== ex.id) {
-                    moveExerciseTo(sourceId, ex.id)
-                  }
-                }}
-                onDragEnd={() => {
-                  setDragExerciseId(null)
-                  setDragOverExerciseId(null)
-                }}
-              >
-                <div className="ses-rowHeader" onClick={() => setExpanded(ex.id, !expanded)}>
-                  {totalCount > 1 ? (
-                    <span
-                      className="ses-dragGrip"
-                      aria-hidden="true"
-                      title="Drag to reorder exercise"
-                    >
-                      ⋮⋮
-                    </span>
-                  ) : null}
-
-                  <label className="ses-check" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      className="ses-checkInput"
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggle(ex.id)}
-                      aria-label={checked ? `Mark ${ex.name} not done` : `Mark ${ex.name} done`}
-                    />
-                    <span className="ses-checkBox" aria-hidden="true">
-                      <CheckIcon size={14} />
-                    </span>
-                  </label>
-
-                  <span className="ses-rowIndex" aria-hidden="true">{pad2(i + 1)}</span>
-                  <div className="ses-rowSymTile" aria-hidden="true">
-                    <span className="ses-rowSymNum">#{el.atomicNumber}</span>
-                    <span className="ses-rowSym">{el.symbol}</span>
-                  </div>
-
-                  <div className="ses-rowTitle">
-                    <span className="ses-rowName">{ex.name}</span>
-                    <span className="ses-rowTags">
-                      {checked ? (
-                        <span className="ses-doneTag">✓ Completed</span>
-                      ) : isNext ? (
-                        <span className="ses-nextTag">Active Now</span>
-                      ) : checkedSets.length > 0 ? (
-                        <span className="ses-nextTag">
-                          {checkedSets.length}/{setsText} Sets
-                        </span>
-                      ) : null}
-                      {isSuperset ? <span className="ses-supersetTag">⚡ Superset</span> : null}
-                      {exMuscles.slice(0, 2).map((m) => (
-                        <span key={m} className="ses-musclePill">{m}</span>
-                      ))}
-                      {exVol > 0 ? (
-                        <span className="ses-volPill">{numberFormatter.format(exVol)} lbs</span>
-                      ) : null}
-                      {ex1RM ? (
-                        <span className="ses-1rmPill" title="Estimated 1RM">
-                          1RM ~{numberFormatter.format(ex1RM)}
-                        </span>
-                      ) : null}
-                    </span>
-                  </div>
-
-                  {!checked && !isNext && nextIndex >= 0 ? (
-                    <button
-                      type="button"
-                      className="ses-promoteBtn"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        promoteToNext(ex.id)
-                      }}
-                      aria-label={`Train ${ex.name} now`}
-                      title={`Move ${ex.name} to active spotlight`}
-                    >
-                      ⚡ Train Now
-                    </button>
-                  ) : null}
-
-                  <div className="ses-rowMeta" aria-label="Sets reps weight summary">
-                    <span className="ses-rowMetaNum">{setsText}</span>
-                    <span className="ses-rowMetaX">×</span>
-                    <span className="ses-rowMetaNum">{repsText}</span>
-                    <span className="ses-rowMetaDot">•</span>
-                    <span className="ses-rowMetaNum">{weightText}</span>
-                    {isSuperset ? <span className="ses-rowMetaNum ses-rowMetaSub">/ {ssWeightText}</span> : null}
-                    <span className="ses-rowMetaUnit">lbs</span>
-                  </div>
-
-                  {thumbUrl || supersetThumbUrl ? (
-                    <div className="ses-rowThumbs" aria-hidden="true">
-                      {thumbUrl ? <img className="ses-rowThumb" src={thumbUrl} alt="" loading="lazy" /> : null}
-                      {supersetThumbUrl ? <img className="ses-rowThumb" src={supersetThumbUrl} alt="" loading="lazy" /> : null}
-                    </div>
-                  ) : null}
-
-                  {totalCount > 1 ? (
-                    <div
-                      className="ses-reorderGroup"
-                      onClick={(e) => e.stopPropagation()}
-                      role="group"
-                      aria-label={`Reorder ${ex.name}`}
-                    >
-                      <button
-                        type="button"
-                        className="ses-reorderBtn"
-                        onClick={() => moveExercise(ex.id, -1)}
-                        disabled={i === 0}
-                        aria-label={`Move ${ex.name} up`}
-                        title="Move exercise up"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="ses-reorderBtn"
-                        onClick={() => moveExercise(ex.id, 1)}
-                        disabled={i === totalCount - 1}
-                        aria-label={`Move ${ex.name} down`}
-                        title="Move exercise down"
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    className="ses-expandBtn"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setExpanded(ex.id, !expanded)
+                return (
+                  <article
+                    key={ex.id}
+                    id={`ses-row-${ex.id}`}
+                    className={rowClass}
+                    style={{ '--element-color': el.color } as React.CSSProperties}
+                    draggable={totalCount > 1}
+                    onDragStart={(e) => {
+                      setDragExerciseId(ex.id)
+                      e.dataTransfer.effectAllowed = 'move'
+                      try {
+                        e.dataTransfer.setData('text/plain', ex.id)
+                      } catch {
+                        // Ignore in environments that restrict setData
+                      }
                     }}
-                    aria-label={expanded ? 'Minimize' : 'Expand'}
-                    aria-expanded={expanded}
-                    title={expanded ? 'Minimize' : 'Expand'}
+                    onDragOver={(e) => {
+                      if (!dragExerciseId || dragExerciseId === ex.id) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      if (dragOverExerciseId !== ex.id) {
+                        setDragOverExerciseId(ex.id)
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverExerciseId === ex.id) {
+                        setDragOverExerciseId(null)
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      const sourceId = dragExerciseId || e.dataTransfer.getData('text/plain')
+                      setDragExerciseId(null)
+                      setDragOverExerciseId(null)
+                      if (sourceId && sourceId !== ex.id) {
+                        moveExerciseTo(sourceId, ex.id)
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDragExerciseId(null)
+                      setDragOverExerciseId(null)
+                    }}
                   >
-                    <ChevronDown />
-                  </button>
-                </div>
+                    <div className="ses-rowHeader" onClick={() => setExpanded(ex.id, !expanded)}>
+                      {totalCount > 1 ? (
+                        <span className="ses-dragGrip" aria-hidden="true" title="Drag to reorder">
+                          ⋮⋮
+                        </span>
+                      ) : null}
 
-                {/* Always-visible inline Set Checkoff Bar right on the sequence card */}
-                <div className="ses-rowSetsBar">
-                  <SetCheckoffBar
-                    ex={ex}
-                    checkedSets={checkedSets}
-                    onToggleSet={(setNum) => toggleIndividualSet(ex, setNum)}
-                    onAddSet={() =>
-                      updateExerciseMeta(ex.id, {
-                        sets: Math.min(12, getTargetSets(ex) + 1),
-                      })
-                    }
-                    variant="row"
-                  />
-                </div>
+                      <label className="ses-check" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          className="ses-checkInput"
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggle(ex.id)}
+                          aria-label={checked ? `Mark ${ex.name} not done` : `Mark ${ex.name} done`}
+                        />
+                        <span className="ses-checkBox" aria-hidden="true">
+                          <CheckIcon size={14} />
+                        </span>
+                      </label>
 
-                {expanded ? (
-                  <div className="ses-rowBody">
-                    <div className="ses-rowControls">
-                      <div className="ses-controlGrid">
-                        <ExerciseControls ex={ex} onPatch={(patch) => updateExerciseMeta(ex.id, patch)} />
+                      {thumbUrl ? (
+                        <img className="ses-rowThumb" src={thumbUrl} alt="" loading="lazy" aria-hidden="true" />
+                      ) : (
+                        <div className="ses-rowSymTile" aria-hidden="true">
+                          <span className="ses-rowSym">{el.symbol}</span>
+                        </div>
+                      )}
+
+                      <div className="ses-rowTitle">
+                        <div className="ses-rowNameLine">
+                          <span className="ses-rowName">{ex.name}</span>
+                          {checked ? (
+                            <span className="ses-doneTag">Done</span>
+                          ) : isNext ? (
+                            <span className="ses-nextTag">Up now</span>
+                          ) : null}
+                          {exPR.isAnyPR ? <span className="ses-prBadge ses-prBadgeSm">🏆 PR</span> : null}
+                          {isSuperset ? <span className="ses-supersetTag">⚡ Superset</span> : null}
+                        </div>
+                        <span className="ses-rowSubMeta">
+                          {metaParts.join(' · ')}
+                          {ex.notes ? ` · 📝 ${ex.notes}` : ''}
+                        </span>
                       </div>
 
-                      <PlateBreakdownStrip
-                        weight={ex.weight}
-                        onVisualize={() => setPlateCalcExerciseId(ex.id)}
-                      />
+                      <div className="ses-rowActions" onClick={(e) => e.stopPropagation()}>
+                        {!checked && !isNext && nextIndex >= 0 ? (
+                          <button
+                            type="button"
+                            className="ses-promoteBtn"
+                            onClick={() => promoteToNext(ex.id)}
+                            aria-label={`Train ${ex.name} now`}
+                            title={`Move ${ex.name} to up now`}
+                          >
+                            Train now
+                          </button>
+                        ) : null}
 
-                      {isSuperset && ex.supersetWith ? (
-                        <div className="ses-superset">
-                          <div className="ses-supersetHead">⚡ Superset · {ex.supersetWith.name}</div>
-                          <div className="ses-controlGrid">
-                            <SupersetWeightControl ex={ex} onPatch={(patch) => updateExerciseMeta(ex.id, patch)} />
+                        {totalCount > 1 ? (
+                          <div
+                            className="ses-reorderGroup"
+                            role="group"
+                            aria-label={`Reorder ${ex.name}`}
+                          >
+                            <button
+                              type="button"
+                              className="ses-reorderBtn"
+                              onClick={() => moveExercise(ex.id, -1)}
+                              disabled={i === 0}
+                              aria-label={`Move ${ex.name} up`}
+                              title="Move up"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="ses-reorderBtn"
+                              onClick={() => moveExercise(ex.id, 1)}
+                              disabled={i === totalCount - 1}
+                              aria-label={`Move ${ex.name} down`}
+                              title="Move down"
+                            >
+                              ↓
+                            </button>
                           </div>
-                        </div>
-                      ) : null}
+                        ) : null}
+
+                        <button
+                          type="button"
+                          className="ses-removeRowBtn"
+                          onClick={() => removeExercise(ex.id)}
+                          aria-label={`Remove ${ex.name}`}
+                          title={`Remove ${ex.name}`}
+                        >
+                          <TrashIcon size={15} />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="ses-expandBtn"
+                          onClick={() => setExpanded(ex.id, !expanded)}
+                          aria-label={expanded ? 'Minimize' : 'Expand'}
+                          aria-expanded={expanded}
+                          title={expanded ? 'Hide details' : 'Adjust sets, reps, notes & swap'}
+                        >
+                          <ChevronDown />
+                        </button>
+                      </div>
                     </div>
 
-                    {ex.imageUrls?.length || supersetUrls.length ? (
-                      <div className="ses-gallery">
-                        {(ex.imageUrls ?? []).map((url) => (
-                          <figure key={url} className="ses-galleryItem">
-                            <img src={resolveImageUrl(url)} alt={`${ex.name} reference`} loading="lazy" />
-                          </figure>
-                        ))}
-                        {supersetUrls.map((url) => (
-                          <figure key={`ss-${url}`} className="ses-galleryItem">
-                            <img src={resolveImageUrl(url)} alt={`${ex.supersetWith!.name} reference`} loading="lazy" />
-                            <figcaption className="ses-galleryCaption">⚡ {ex.supersetWith!.name}</figcaption>
-                          </figure>
-                        ))}
+                    {/* Inline Set Checkoff Bar */}
+                    <div className="ses-rowSetsBar">
+                      <SetCheckoffBar
+                        ex={ex}
+                        checkedSets={checkedSets}
+                        onToggleSet={(setNum) => toggleIndividualSet(ex, setNum)}
+                        onAddSet={() =>
+                          updateExerciseMeta(ex.id, {
+                            sets: Math.min(12, getTargetSets(ex) + 1),
+                          })
+                        }
+                        variant="row"
+                      />
+                    </div>
+
+                    {expanded ? (
+                      <div className="ses-rowBody">
+                        <div className="ses-rowControls">
+                          <div className="ses-controlGrid">
+                            <ExerciseControls ex={ex} onPatch={(patch) => updateExerciseMeta(ex.id, patch)} />
+                          </div>
+
+                          <PlateBreakdownStrip
+                            weight={ex.weight}
+                            onVisualize={() => setPlateCalcExerciseId(ex.id)}
+                          />
+
+                          {/* Row Note + Quick Swap & Superset Tools */}
+                          <div className="ses-rowToolBar">
+                            <div className="ses-rowNoteWrap">
+                              <label htmlFor={`row-note-${ex.id}`} className="ses-srOnly">
+                                Notes for {ex.name}
+                              </label>
+                              <input
+                                id={`row-note-${ex.id}`}
+                                type="text"
+                                className="ses-noteInput"
+                                placeholder="Add a note (e.g., seat height, cue)..."
+                                value={ex.notes ?? ''}
+                                onChange={(e) =>
+                                  updateExerciseMeta(ex.id, {
+                                    notes: e.target.value || undefined,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="ses-rowToolBtns">
+                              <button
+                                type="button"
+                                className="ses-toolChipBtn"
+                                onClick={() => openSwapPicker(ex)}
+                              >
+                                <SwapIcon size={13} />
+                                Swap exercise
+                              </button>
+                              {!isSuperset ? (
+                                <button
+                                  type="button"
+                                  className="ses-toolChipBtn"
+                                  onClick={() => openSupersetPicker(ex)}
+                                >
+                                  ⚡ Add superset
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {isSuperset && ex.supersetWith ? (
+                            <div className="ses-superset">
+                              <div className="ses-supersetHeadRow">
+                                <span className="ses-supersetHead">⚡ Superset · {ex.supersetWith.name}</span>
+                                <button
+                                  type="button"
+                                  className="ses-supersetRemoveBtn"
+                                  onClick={() => removeSupersetFromExercise(ex.id)}
+                                >
+                                  Remove superset
+                                </button>
+                              </div>
+                              <div className="ses-controlGrid">
+                                <SupersetWeightControl ex={ex} onPatch={(patch) => updateExerciseMeta(ex.id, patch)} />
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {ex.imageUrls?.length || supersetUrls.length ? (
+                          <div className="ses-gallery">
+                            {(ex.imageUrls ?? []).map((url) => (
+                              <figure key={url} className="ses-galleryItem">
+                                <img src={resolveImageUrl(url)} alt={`${ex.name} reference`} loading="lazy" />
+                              </figure>
+                            ))}
+                            {supersetUrls.map((url) => (
+                              <figure key={`ss-${url}`} className="ses-galleryItem">
+                                <img src={resolveImageUrl(url)} alt={`${ex.supersetWith!.name} reference`} loading="lazy" />
+                                <figcaption className="ses-galleryCaption">⚡ {ex.supersetWith!.name}</figcaption>
+                              </figure>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
-                  </div>
-                ) : null}
 
-                <div className="ses-rowProgressTrack" aria-hidden="true">
-                  <div
-                    className="ses-rowProgressFill"
-                    style={{ width: `${rowSetPct}%` }}
-                  />
-                </div>
-              </article>
-            )
-          })}
-        </div>
+                    <div className="ses-rowProgressTrack" aria-hidden="true">
+                      <div className="ses-rowProgressFill" style={{ width: `${rowSetPct}%` }} />
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
 
-        {/* Mid-Session Quick Add Exercise Drawer */}
-        <div className="ses-quickAddWrap">
-          {!showQuickAdd ? (
-            <button
-              type="button"
-              className="ses-quickAddToggleBtn"
-              onClick={() => setShowQuickAdd(true)}
-            >
-              + Add bonus exercise to session
-            </button>
-          ) : (
-            <form className="ses-quickAddForm" onSubmit={handleQuickAddExercise}>
-              <div className="ses-quickAddHead">
-                <span className="ses-quickAddTitle">⚡ Append Exercise to Active Sequence</span>
+          {/* Easy bottom Add Exercise card */}
+          <button
+            type="button"
+            className="ses-addFooterBtn"
+            onClick={() => setPickerState({ open: true, mode: 'add' })}
+          >
+            <PlusIcon size={17} />
+            <span>Add another exercise</span>
+          </button>
+        </section>
+      ) : null}
+
+      {/* ── Live Status & Undo Toast Region ────────────────────── */}
+      <div className="ses-toastRegion" role="region" aria-label="Session notifications">
+        {sessionToast ? (
+          <div
+            className={`ses-toastBanner ${sessionToast.kind === 'removed' ? 'ses-toastRemoved' : ''}`}
+            style={{ '--toast-color': sessionToast.color } as React.CSSProperties}
+            role="status"
+            aria-live="polite"
+            onMouseEnter={() => setToastPaused(true)}
+            onMouseLeave={() => setToastPaused(false)}
+            onFocus={() => setToastPaused(true)}
+            onBlur={() => setToastPaused(false)}
+          >
+            <div className="ses-toastText">
+              <strong className="ses-toastTitle">{sessionToast.title}</strong>
+              <span className="ses-toastSub">{sessionToast.sub}</span>
+            </div>
+            <div className="ses-toastActions">
+              {sessionToast.undoAction ? (
                 <button
                   type="button"
-                  className="ses-quickAddCancel"
-                  onClick={() => setShowQuickAdd(false)}
+                  className="ses-toastUndoBtn"
+                  onClick={() => handleUndo(sessionToast.undoAction!)}
                 >
-                  Cancel
+                  Undo
                 </button>
-              </div>
-              <div className="ses-quickAddPresets">
-                {EXERCISE_PRESETS.slice(0, 6).map((p) => (
-                  <button
-                    key={p.name}
-                    type="button"
-                    className={`ses-quickPresetPill ${quickAddName === p.name ? 'is-selected' : ''}`}
-                    onClick={() => setQuickAddName(p.name)}
-                  >
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-              <div className="ses-quickAddInputs">
-                <input
-                  className="ses-quickInput ses-quickInputName"
-                  placeholder="Exercise name (e.g., Bicep Curls)"
-                  value={quickAddName}
-                  onChange={(e) => setQuickAddName(e.target.value)}
-                  required
-                />
-                <label className="ses-quickField">
-                  <span>Sets</span>
-                  <input
-                    className="ses-quickInput"
-                    inputMode="numeric"
-                    value={quickAddSets}
-                    onChange={(e) => setQuickAddSets(e.target.value)}
-                  />
-                </label>
-                <label className="ses-quickField">
-                  <span>Reps</span>
-                  <input
-                    className="ses-quickInput"
-                    inputMode="numeric"
-                    value={quickAddReps}
-                    onChange={(e) => setQuickAddReps(e.target.value)}
-                  />
-                </label>
-                <label className="ses-quickField">
-                  <span>Lbs</span>
-                  <input
-                    className="ses-quickInput"
-                    inputMode="decimal"
-                    placeholder="Opt"
-                    value={quickAddWeight}
-                    onChange={(e) => setQuickAddWeight(e.target.value)}
-                  />
-                </label>
-                <button type="submit" className="ses-quickAddSubmitBtn">
-                  + Append
+              ) : restSecondsRemaining <= 0 ? (
+                <button
+                  type="button"
+                  className="ses-toastRestBtn"
+                  onClick={() => startRestTimer(60)}
+                >
+                  Rest 60s
                 </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </section>
-
-      {/* ── Plate calculator modal ─────────────────────────────── */}
-      {plateCalcExerciseId !== null &&
-        (() => {
-          const exercise = routine.exercises.find((e) => e.id === plateCalcExerciseId)
-          if (!exercise || typeof exercise.weight !== 'number') return null
-
-          return (
-            <div className="modalOverlay" onClick={() => setPlateCalcExerciseId(null)}>
-              <div
-                className="modalContent ses-plateModal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={`Plate visualizer for ${exercise.name}`}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="plateCalcControls">
-                  <div className="plateCalcPanel">
-                    <div className="plateCalcWeight">
-                      {exercise.weight} <span className="unit">LBS</span>
-                    </div>
-
-                    <div className="plateCalcButtonGroup">
-                      {[-5, -1, 1, 5].map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          className="plateCalcBtn"
-                          onClick={() => updateExerciseMeta(exercise.id, { weight: adjustOptionalPositiveNumber(exercise.weight, delta) })}
-                          disabled={delta < 0 && exercise.weight! <= -delta}
-                        >
-                          {delta > 0 ? `+${delta}` : delta}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <button type="button" className="plateCalcClose" onClick={() => setPlateCalcExerciseId(null)} aria-label="Close">
-                    ✕
-                  </button>
-                </div>
-
-                <PlateCalculatorScene targetWeight={exercise.weight} />
-              </div>
-            </div>
-          )
-        })()}
-
-      {/* ── Cancel confirmation modal ──────────────────────────── */}
-      {showCancelConfirm && (
-        <div className="modalOverlay" onClick={() => setShowCancelConfirm(false)}>
-          <div
-            className="modalContent pt-cell ses-abortModal"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="ses-abort-title"
-            onClick={(e) => e.stopPropagation()}
-            style={{ '--element-color': '#ff4757' } as React.CSSProperties}
-          >
-            <div className="pt-header ses-abortHeader">
-              <span className="pt-number">99</span>
-              <span className="pt-group ses-abortGroup">ALKALI METAL • WARNING</span>
-            </div>
-
-            <div className="pt-symbol ses-abortSymbol">Cn</div>
-
-            <div className="ses-abortText">
-              <h2 id="ses-abort-title" className="ses-abortTitle">ABORT SESSION?</h2>
-              <p className="ses-abortBody">
-                Cancel the workout "{routine.name}"? All current exercise checks and progress will be permanently lost.
-              </p>
-            </div>
-
-            <div className="ses-abortActions">
+              ) : null}
               <button
                 type="button"
-                className="button danger"
-                onClick={() => {
-                  setShowCancelConfirm(false)
-                  clearSavedSets()
-                  onCancelWorkout?.()
-                }}
+                className="ses-toastDismissBtn"
+                onClick={() => setSessionToast(null)}
+                aria-label="Dismiss notification"
               >
-                Yes, Abort (Cn)
-              </button>
-              <button type="button" className="button secondary" onClick={() => setShowCancelConfirm(false)} autoFocus>
-                No, Resume
+                ✕
               </button>
             </div>
           </div>
+        ) : null}
+      </div>
+
+      {/* ── Add / Swap / Superset Exercise Picker Dialog ───────── */}
+      <AddExerciseDialog
+        open={pickerState.open}
+        mode={pickerMode}
+        targetExerciseName={pickerTargetName}
+        initialMuscleFilter={pickerInitialMuscle}
+        existingExerciseNames={existingExerciseNames}
+        hasActiveSpotlight={!!nextUndone}
+        onClose={() => setPickerState({ open: false })}
+        onAddExercise={handleAddExercise}
+        onSelectReplacement={handlePickerSelectReplacement}
+      />
+
+      {/* ── Plate Calculator Dialog (<dialog>) ─────────────────── */}
+      <NativeModalDialog
+        open={plateCalcExercise !== null && typeof plateCalcExercise.weight === 'number'}
+        onClose={() => setPlateCalcExerciseId(null)}
+        className="ses-plateModal"
+        ariaLabel={plateCalcExercise ? `Plate visualizer for ${plateCalcExercise.name}` : 'Plate visualizer'}
+      >
+        {plateCalcExercise && typeof plateCalcExercise.weight === 'number' ? (
+          <div className="ses-plateModalInner">
+            <div className="plateCalcControls">
+              <div className="plateCalcPanel">
+                <div className="plateCalcWeight">
+                  {plateCalcExercise.weight} <span className="unit">LBS</span>
+                </div>
+
+                <div className="plateCalcButtonGroup">
+                  {[-5, -2.5, 2.5, 5].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      className="plateCalcBtn"
+                      onClick={() =>
+                        updateExerciseMeta(plateCalcExercise.id, {
+                          weight: adjustOptionalPositiveNumber(plateCalcExercise.weight, delta),
+                        })
+                      }
+                      disabled={delta < 0 && plateCalcExercise.weight! <= -delta}
+                    >
+                      {delta > 0 ? `+${delta}` : delta}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="plateCalcClose"
+                onClick={() => setPlateCalcExerciseId(null)}
+                aria-label="Close plate visualizer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <PlateCalculatorScene targetWeight={plateCalcExercise.weight} />
+          </div>
+        ) : null}
+      </NativeModalDialog>
+
+      {/* ── Cancel Confirmation Dialog (<dialog>) ──────────────── */}
+      <NativeModalDialog
+        open={showCancelConfirm}
+        onClose={() => setShowCancelConfirm(false)}
+        className="ses-abortModal"
+        ariaLabelledBy="ses-abort-title"
+      >
+        <div className="ses-abortInner">
+          <div className="ses-abortBadge">Cancel workout</div>
+          <h1 id="ses-abort-title" className="ses-abortTitle">
+            Discard this active session?
+          </h1>
+          <p className="ses-abortBody">
+            Your progress for “{routine.name}” won’t be saved to history if you cancel now.
+          </p>
+          <div className="ses-abortActions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setShowCancelConfirm(false)}
+              autoFocus
+            >
+              Keep working out
+            </button>
+            <button
+              type="button"
+              className="button danger"
+              onClick={() => {
+                setShowCancelConfirm(false)
+                clearSavedSets()
+                onCancelWorkout?.()
+              }}
+            >
+              Yes, discard
+            </button>
+          </div>
         </div>
-      )}
+      </NativeModalDialog>
     </div>
   )
 }

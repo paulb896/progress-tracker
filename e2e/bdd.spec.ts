@@ -410,4 +410,104 @@ test.describe('Progress Tracker — BDD scenarios', () => {
       await expect(page.getByRole('checkbox', { name: /Mark Bench Press done/ })).not.toBeChecked()
     })
   })
+
+  test('Scenario: Add and remove exercises (with Undo) during an active session', async ({ page }) => {
+    await test.step('Given I am running an active workout session', async () => {
+      await page.goto('/')
+      await page.getByRole('button', { name: 'Start New Routine' }).click()
+      await page.getByLabel('Routine name').fill('Flexible Session')
+      await page.getByPlaceholder('Exercise name (e.g., Push-ups)').nth(0).fill('Bench Press')
+      await page.getByRole('button', { name: 'Save routine' }).click()
+
+      await expect(page.getByText('Active Session')).toBeVisible()
+      await expect(page.locator('.ses-spotTitle')).toHaveText('Bench Press')
+    })
+
+    await test.step('When I add a preset exercise and a custom exercise from the picker dialog', async () => {
+      await page.getByRole('button', { name: 'Add exercise' }).first().click()
+      const dialog = page.getByRole('dialog', { name: 'Add exercise' })
+      await expect(dialog).toBeVisible()
+
+      // Filter by muscle group and tap a preset
+      await dialog.getByRole('button', { name: 'Back', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Add Lat pull down to session' }).click()
+
+      // Type a custom exercise name and submit
+      const searchInput = dialog.getByRole('searchbox')
+      await searchInput.fill('Cable Crunch')
+      await dialog.getByRole('button', { name: /Add “Cable Crunch”/ }).click()
+
+      await dialog.getByRole('button', { name: /Done/ }).click()
+      await expect(dialog).not.toBeVisible()
+
+      await expect(page.getByRole('checkbox', { name: /Mark Lat pull down done/ })).toBeVisible()
+      await expect(page.getByRole('checkbox', { name: /Mark Cable Crunch done/ })).toBeVisible()
+    })
+
+    await test.step('And I remove an exercise and restore it with Undo', async () => {
+      await page.getByRole('button', { name: 'Check Lat pull down Set 1' }).first().click()
+      await page.getByRole('button', { name: 'Remove Lat pull down', exact: true }).click()
+
+      await expect(page.getByRole('checkbox', { name: /Mark Lat pull down/ })).not.toBeVisible()
+      await expect(page.getByText('Removed "Lat pull down"')).toBeVisible()
+
+      await page.getByRole('button', { name: 'Undo' }).click()
+      await expect(page.getByRole('checkbox', { name: /Mark Lat pull down done/ })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Uncheck Lat pull down Set 1' }).first()).toBeVisible()
+    })
+
+    await test.step('Then removing all exercises shows the empty state so I can add more', async () => {
+      await page.getByRole('button', { name: 'Remove Bench Press', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove Lat pull down', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove Cable Crunch', exact: true }).click()
+
+      await expect(page.getByRole('heading', { name: 'No exercises in this session' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Complete routine' })).toBeDisabled()
+    })
+  })
+
+  test('Scenario: Start from a template, swap exercise, use warm-up guide, and hit a live PR', async ({ page }) => {
+    await test.step('Given I launch a Quick-Start Template from Home', async () => {
+      await page.goto('/')
+      await expect(page.getByRole('heading', { name: 'Quick-Start Templates' })).toBeVisible()
+      await page.locator('.templateCard', { hasText: 'Push Day' }).getByRole('button', { name: /Start workout/ }).click()
+
+      await expect(page.getByText('Active Session')).toBeVisible()
+      await expect(page.locator('.ses-spotTitle')).toHaveText('Bench Press')
+    })
+
+    await test.step('When I swap an exercise and check the warm-up ramp', async () => {
+      await page.getByRole('button', { name: 'Swap Bench Press', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: /Swap “Bench Press”/ })
+      await expect(dialog).toBeVisible()
+
+      await dialog.getByRole('button', { name: 'Swap to Incline Bench Press' }).click()
+      await expect(dialog).not.toBeVisible()
+      await expect(page.locator('.ses-spotTitle')).toHaveText('Incline Bench Press')
+
+      // Open Warm-up ramp & 1RM disclosure
+      await page.getByText('Warm-up ramp & 1RM guide').click()
+      await expect(page.getByText('Suggested warm-up sets')).toBeVisible()
+    })
+
+    await test.step('And I finish the session so history is recorded', async () => {
+      // Remove remaining exercises except Incline Bench Press for a fast completion
+      await page.getByRole('button', { name: 'Remove Incline Dumbbell Press', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove Shoulder press dumbbell', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove Lateral raise dumbbell', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove Rope Tricep Pushdown', exact: true }).click()
+
+      await page.getByRole('checkbox', { name: /Mark Incline Bench Press done/ }).check()
+      await page.getByRole('button', { name: 'Complete routine' }).click()
+      await expect(page.getByText('Recent Activity')).toBeVisible()
+    })
+
+    await test.step('Then restarting shows previous performance and Progressive Overload triggers a live PR badge', async () => {
+      await page.locator('.summaryCard', { hasText: 'Push Day' }).click()
+      await expect(page.getByText(/Last time:/)).toBeVisible()
+
+      await page.getByRole('button', { name: /\+5 lbs \(140\)/ }).click()
+      await expect(page.getByText(/New Weight PR/)).toBeVisible()
+    })
+  })
 })

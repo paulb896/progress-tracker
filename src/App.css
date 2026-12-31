@@ -6670,4 +6670,90 @@
   }
 }
 
+/* ── Quick-Start Workout Templates ─────────────────────────────────────── */
+
+.templatesPanel {
+  margin-top: 20px;
+}
+
+.templateGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.templateCard {
+  --c: var(--element-color, var(--accent));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-top: 3px solid var(--c);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.templateCard:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--c) 55%, var(--border-2));
+  box-shadow: var(--shadow);
+}
+
+.templateCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.templateDuration {
+  color: var(--c);
+}
+
+.templateTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.templateTagline {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  flex: 1;
+}
+
+.templateMuscles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.templateStartBtn {
+  margin-top: 4px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), #22d3ee);
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.templateStartBtn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+
 

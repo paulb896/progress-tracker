@@ -5,6 +5,7 @@ import { resolveImageUrl } from '../app/resolveImageUrl'
 import { RecentActivity } from '../components/RecentActivity'
 import { getPeriodicElement } from '../app/periodicTable'
 import { findExercisePreset, type MuscleGroup } from '../exercises/presets'
+import { WORKOUT_TEMPLATES, type WorkoutTemplate } from '../routines/templates'
 
 type HomeViewProps = {
   routines: Routine[]
@@ -13,6 +14,7 @@ type HomeViewProps = {
   onHowTo: () => void
   onEdit: (routineId: string) => void
   onRun: (routineId: string) => void
+  onStartTemplate?: (template: WorkoutTemplate) => void
   onDelete: (routineId: string) => void
   onViewCompletion: (completionId: string) => void
   onStats: () => void
@@ -63,6 +65,7 @@ export const HomeView = ({
   onPlayBeatGame,
   onEdit,
   onRun,
+  onStartTemplate,
   onDelete,
   onViewCompletion,
   onStats,
@@ -404,11 +407,55 @@ export const HomeView = ({
               {!routines.length && (
                 <div className="empty homeEmptyFormulaBox" style={{ marginTop: 16 }}>
                   <span className="homeEmptyBadge">ELEMENT #00 • READY TO SYNTHESIZE</span>
-                  <div>No training routines found. Create your first routine to start logging workouts.</div>
+                  <div>No training routines found. Create your own or start one of the templates below!</div>
                 </div>
               )}
             </div>
           </section>
+
+          {onStartTemplate ? (
+            <section className="panel glassPanel templatesPanel" aria-label="Quick-start workout templates">
+              <div className="panelHeaderPlain">
+                <div className="panelHeaderTitleGroup">
+                  <span className="panelEyebrow">ONE-TAP START</span>
+                  <h2 className="panelTitlePlain">Quick-Start Templates</h2>
+                </div>
+              </div>
+              <div className="panelBody">
+                <div className="templateGrid">
+                  {WORKOUT_TEMPLATES.map((tpl) => {
+                    const el = getPeriodicElement(tpl.name)
+                    return (
+                      <article
+                        key={tpl.id}
+                        className="templateCard"
+                        style={{ '--element-color': el.color } as React.CSSProperties}
+                      >
+                        <div className="templateCardTop">
+                          <span className="templateDuration">~{tpl.durationMins} min</span>
+                          <span className="templateCount">{tpl.exercises.length} exercises</span>
+                        </div>
+                        <h3 className="templateTitle">{tpl.name}</h3>
+                        <p className="templateTagline">{tpl.tagline}</p>
+                        <div className="templateMuscles">
+                          {tpl.muscles.map((m) => (
+                            <span key={m} className="homeMuscleTag">{m}</span>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className="templateStartBtn"
+                          onClick={() => onStartTemplate(tpl)}
+                        >
+                          Start workout ▸
+                        </button>
+                      </article>
+                    )
+                  })}
+                </div>
+              </div>
+            </section>
+          ) : null}
         </main>
 
         <aside className="sideColumn">

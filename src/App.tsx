@@ -16,6 +16,7 @@ import { makeId } from './routines/id'
 import { ScenarioGifCursor } from './components/ScenarioGifCursor'
 import { useCurrentWorkout } from './workout/useCurrentWorkout'
 import { getPeriodicElement } from './app/periodicTable'
+import { instantiateTemplateRoutine } from './routines/templates'
 
 const ThemeToggle = ({ theme, onToggle }: { theme: 'light' | 'dark'; onToggle: () => void }) => {
   return (
@@ -81,7 +82,7 @@ function App() {
   const completionForView =
     route.name === 'completed' ? completions.find((c) => c.id === route.completionId) ?? null : null
 
-  const isWide = route.name === 'run' || route.name === 'stats' || route.name === 'beat'
+  const isWide = route.name === 'run' || route.name === 'stats' || route.name === 'beat' || route.name === 'game'
   const activeWorkoutDoneCount = activeWorkoutRoutine
     ? activeWorkoutRoutine.exercises.reduce((acc, ex) => acc + (currentWorkout?.doneByExerciseId[ex.id] ? 1 : 0), 0)
     : 0
@@ -152,6 +153,13 @@ function App() {
             isEndingWorkoutRef.current = false
             startWorkout(routineId)
             navigate({ name: 'run', routineId })
+          }}
+          onStartTemplate={(template) => {
+            const routine = instantiateTemplateRoutine(template)
+            upsertRoutine(routine)
+            isEndingWorkoutRef.current = false
+            startWorkout(routine.id)
+            navigate({ name: 'run', routineId: routine.id })
           }}
           onViewCompletion={(completionId) => navigate({ name: 'completed', completionId })}
           onDelete={(routineId) => {
@@ -234,9 +242,17 @@ function App() {
           {routineForRun ? (
             <RunRoutineView
               routine={routineForRun}
+              completions={completions}
               onBack={() => navigate({ name: 'home' })}
               onCancelWorkout={cancelCurrentWorkout}
               onComplete={() => {
+                const startMs =
+                  currentWorkout?.routineId === routineForRun.id
+                    ? Date.parse(currentWorkout.startedAt)
+                    : NaN
+                const durationSeconds = Number.isFinite(startMs)
+                  ? Math.max(1, Math.round((Date.now() - startMs) / 1000))
+                  : undefined
                 addCompletion({
                   id: makeId(),
                   routineId: routineForRun.id,
@@ -244,6 +260,7 @@ function App() {
                   exerciseCount: routineForRun.exercises.length,
                   exercises: routineForRun.exercises,
                   completedAt: new Date().toISOString(),
+                  durationSeconds,
                 })
                 cancelCurrentWorkout()
               }}

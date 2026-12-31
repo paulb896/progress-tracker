@@ -1,0 +1,1259 @@
+.momentumGamePage {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 4px 0 28px;
+}
+
+.momentumGameHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-right: 54px;
+}
+
+.momentumGameHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.momentumGameHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.momentumStoreLaunchBtn,
+.momentumSoundBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.momentumStoreLaunchBtn {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(6, 182, 212, 0.12));
+}
+
+.momentumStoreLaunchBtn.has-upgrade {
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.28);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.momentumStoreLaunchBtn:hover,
+.momentumSoundBtn:hover {
+  border-color: rgba(6, 182, 212, 0.5);
+  background: var(--surface-3);
+}
+
+.momentumStoreLaunchBtn:active,
+.momentumSoundBtn:active {
+  transform: scale(0.97);
+}
+
+.momentumStoreBadgeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+
+.momentumLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 20px;
+  align-items: stretch;
+}
+
+.game-canvas-frame {
+  container-type: inline-size;
+  position: relative;
+  border: 1px solid rgba(6, 182, 212, 0.24);
+  background: #030510;
+  min-height: 540px;
+  height: clamp(480px, 66vh, 680px);
+  border-radius: 22px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout style paint;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 28px rgba(6, 182, 212, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.game-canvas-frame.is-frozen {
+  border-color: rgba(103, 232, 249, 0.72);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 34px rgba(103, 232, 249, 0.34),
+    inset 0 0 42px rgba(103, 232, 249, 0.2);
+}
+
+.game-canvas-frame.is-overdrive {
+  border-color: rgba(52, 211, 153, 0.68);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 34px rgba(52, 211, 153, 0.3),
+    inset 0 0 34px rgba(52, 211, 153, 0.14);
+}
+
+.game-canvas-frame.is-dashing {
+  border-color: rgba(251, 146, 60, 0.78);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 38px rgba(251, 146, 60, 0.38),
+    inset 0 0 38px rgba(251, 146, 60, 0.18);
+}
+
+.game-canvas-frame canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.game-hud-glass {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 15;
+  background: rgba(3, 7, 20, 0.78);
+  backdrop-filter: blur(14px) saturate(1.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  padding: 11px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 152px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.game-hud-top-right {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.game-mini-pill {
+  background: rgba(3, 7, 20, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+  min-width: 64px;
+}
+
+.game-mini-pill.is-frozen {
+  border-color: rgba(103, 232, 249, 0.55);
+  background: rgba(8, 47, 73, 0.72);
+}
+
+.game-mini-pill.is-overdrive {
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.game-mini-pill-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(148, 163, 184, 0.84);
+  text-transform: uppercase;
+}
+
+.game-mini-pill-value {
+  font-size: 18px;
+  font-weight: 800;
+  font-family: 'Share Tech Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  color: #e0f2fe;
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.game-mini-pill-value.is-urgent {
+  color: #fb7185;
+  text-shadow: 0 0 12px rgba(251, 113, 133, 0.55);
+}
+
+.game-mini-pill-value.is-frozen {
+  color: #67e8f9;
+  text-shadow: 0 0 12px rgba(103, 232, 249, 0.6);
+}
+
+.game-speed-value {
+  font-size: 22px;
+  font-weight: 800;
+  font-family: 'Share Tech Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  color: #e0f2fe;
+  line-height: 1.1;
+  transition: color 0.18s ease;
+}
+
+.game-speed-value.is-fast {
+  color: #34d399;
+}
+
+.game-speed-value.is-dashing {
+  color: #fb923c;
+  text-shadow: 0 0 14px rgba(251, 146, 60, 0.55);
+}
+
+.game-speed-unit {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.game-speed-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.game-speed-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.09s linear;
+}
+
+.game-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.game-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(148, 163, 184, 0.72);
+}
+
+.game-status-indicator.is-active {
+  color: #34d399;
+}
+
+.game-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(51, 65, 85, 0.9);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.game-status-indicator.is-active .game-status-dot {
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399;
+}
+
+.game-flight-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(6, 182, 212, 0.18);
+  color: #67e8f9;
+}
+
+/* Bottom-left Active Powerups HUD strip inside Canvas */
+.game-powerup-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.game-powerup-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(3, 8, 22, 0.84);
+  border: 1px solid var(--chip-color, #22d3ee);
+  color: #f8fafc;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.game-powerup-chip-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--chip-color, #22d3ee);
+  transition: width 0.08s linear;
+}
+
+.game-feedback-banner {
+  position: absolute;
+  top: 28%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 24px);
+  font-size: clamp(13px, 2.8cqi, 22px);
+  font-family: 'Share Tech Mono', monospace;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(2, 6, 18, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid currentColor;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: momentum-bounce-pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
+.game-overlay-frost {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 42%, rgba(3, 7, 22, 0.72) 0%, rgba(2, 5, 16, 0.92) 74%);
+  backdrop-filter: blur(8px) saturate(1.2);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  z-index: 30;
+  overflow-y: auto;
+}
+
+.game-title-neon {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: clamp(22px, 3.8cqi, 32px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #e0f2fe;
+  text-shadow: 0 0 14px rgba(6, 182, 212, 0.65), 0 0 36px rgba(6, 182, 212, 0.3);
+  margin-bottom: 8px;
+  text-wrap: balance;
+}
+
+.game-intro-copy {
+  max-width: 460px;
+  color: rgba(203, 213, 225, 0.86);
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 0 0 14px;
+  text-wrap: pretty;
+}
+
+.game-instruction-card {
+  width: 100%;
+  max-width: 460px;
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: rgba(6, 182, 212, 0.06);
+  margin-bottom: 14px;
+  text-align: left;
+}
+
+.game-instruction-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #22d3ee;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.game-instruction-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.88);
+  line-height: 1.4;
+}
+
+.game-instruction-icon {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 12px;
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.22);
+}
+
+.game-powerup-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 460px;
+  margin-bottom: 16px;
+}
+
+.game-powerup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: 'Share Tech Mono', monospace;
+  color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--pill-color, rgba(255, 255, 255, 0.16));
+}
+
+.game-overlay-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.game-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 12px 30px;
+  font-size: 13.5px;
+  font-weight: 800;
+  font-family: 'Share Tech Mono', monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #030712;
+  background: linear-gradient(135deg, #22d3ee, #34d399);
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 6px 24px rgba(6, 182, 212, 0.36);
+}
+
+.game-btn-primary:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow: 0 10px 30px rgba(6, 182, 212, 0.5);
+}
+
+.game-btn-primary:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.game-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 12px 22px;
+  font-size: 13px;
+  font-weight: 800;
+  font-family: 'Share Tech Mono', monospace;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.game-btn-secondary:hover {
+  transform: translateY(-2px);
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.68);
+}
+
+.game-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.game-hud-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid rgba(6, 182, 212, 0.2);
+  background: rgba(7, 12, 26, 0.88);
+  color: #f1f5f9;
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  padding: 18px;
+  font-family: 'Share Tech Mono', 'JetBrains Mono', monospace;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 10px 32px rgba(2, 6, 23, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.game-hud-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #06b6d4, #a855f7, #34d399);
+  opacity: 0.8;
+}
+
+.game-hud-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.game-hud-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(148, 163, 184, 0.85);
+}
+
+.game-combo-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0;
+  flex: 1;
+}
+
+.game-combo-value {
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1;
+  color: #e0f2fe;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.16s ease, text-shadow 0.16s ease;
+}
+
+.game-combo-value.is-boosted {
+  color: #34d399;
+  text-shadow: 0 0 22px rgba(52, 211, 153, 0.55), 0 0 42px rgba(6, 182, 212, 0.25);
+}
+
+.game-stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.game-stat-col {
+  text-align: center;
+  min-width: 0;
+}
+
+.game-hud-value {
+  font-size: 19px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #e0f2fe;
+  margin-top: 2px;
+}
+
+.game-wallet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 12px 0;
+  border-radius: 14px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.26);
+}
+
+.game-wallet-pts {
+  font-size: 20px;
+  font-weight: 900;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-wallet-store-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #030712;
+  background: linear-gradient(135deg, #fbbf24, #34d399);
+  border: none;
+  cursor: pointer;
+}
+
+.game-controls-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 12px;
+}
+
+.game-action-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.game-pump-btn,
+.game-hop-btn,
+.game-dash-btn {
+  min-height: 48px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  font-family: 'Share Tech Mono', monospace;
+  letter-spacing: 0.04em;
+  border-radius: 13px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
+  border: 1px solid rgba(6, 182, 212, 0.25);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+}
+
+.game-pump-btn {
+  width: 100%;
+}
+
+.game-pump-btn.active {
+  background: linear-gradient(135deg, #06b6d4, #34d399);
+  color: #030712;
+  border-color: transparent;
+  box-shadow: 0 0 24px rgba(6, 182, 212, 0.45), 0 0 44px rgba(52, 211, 153, 0.2);
+  transform: scale(0.99);
+}
+
+.game-hop-btn {
+  border-color: rgba(34, 211, 238, 0.4);
+  background: rgba(34, 211, 238, 0.1);
+  color: #cffafe;
+}
+
+.game-hop-btn:active {
+  background: rgba(34, 211, 238, 0.28);
+  transform: scale(0.97);
+}
+
+.game-dash-btn {
+  border-color: rgba(251, 146, 60, 0.45);
+  background: rgba(251, 146, 60, 0.12);
+  color: #ffedd5;
+}
+
+.game-dash-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.game-dash-btn.is-ready {
+  box-shadow: 0 0 14px rgba(251, 146, 60, 0.22);
+}
+
+.game-dash-btn:not(:disabled):active {
+  background: rgba(251, 146, 60, 0.34);
+  transform: scale(0.97);
+}
+
+.game-charge-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.game-key-hint {
+  font-size: 10.5px;
+  color: rgba(148, 163, 184, 0.78);
+  text-align: center;
+  line-height: 1.45;
+}
+
+.game-over-card {
+  position: relative;
+  background: rgba(4, 10, 26, 0.9);
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  border-radius: 22px;
+  padding: 22px 22px 20px;
+  max-width: 440px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.6);
+}
+
+.game-over-card.victory {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.game-over-card.victory::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #34d399, #6ee7b7, #34d399);
+}
+
+.game-over-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  gap: 8px;
+}
+
+.game-over-stat-box {
+  text-align: center;
+  padding: 9px 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.game-over-stat-val {
+  font-size: 18px;
+  font-weight: 800;
+  color: #e0f2fe;
+  margin-top: 3px;
+  font-family: 'Share Tech Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-reward-banner {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(52, 211, 153, 0.12));
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.game-confetti-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.game-confetti-piece {
+  position: absolute;
+  top: -36px;
+  font-size: 22px;
+  animation-name: momentum-confetti;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* ==========================================
+   MOMENTUM UPGRADE STORE NATIVE <dialog>
+   ========================================== */
+.momentumStoreDialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: min(820px, calc(100vw - 24px));
+  width: 100%;
+  max-height: min(86vh, 780px);
+  overflow: visible;
+  color: #f1f5f9;
+}
+
+.momentumStoreDialog::backdrop {
+  background: rgba(2, 6, 20, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.momentumStoreCard {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86vh, 780px);
+  background: linear-gradient(160deg, rgba(8, 14, 32, 0.98) 0%, rgba(4, 8, 22, 0.98) 100%);
+  border: 1px solid rgba(6, 182, 212, 0.34);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 40px rgba(6, 182, 212, 0.16);
+  font-family: 'Share Tech Mono', 'JetBrains Mono', monospace;
+}
+
+.momentumStoreHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.momentumStoreTitle {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+}
+
+.momentumStoreHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.momentumWalletPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  color: #fde047;
+  font-size: 16px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.momentumWalletUnit {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.momentumStoreCloseBtn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.momentumStoreCloseBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.momentumStoreTabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+}
+
+.momentumStoreTab {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.momentumStoreTab:hover:not(.is-active) {
+  border-color: rgba(34, 211, 238, 0.45);
+  color: #f8fafc;
+}
+
+.momentumStoreTab.is-active {
+  color: #020617;
+  background: linear-gradient(135deg, #22d3ee, #34d399);
+  border-color: transparent;
+}
+
+.momentumStoreBody {
+  padding: 18px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.momentumStoreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.momentumStoreItem {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: 3px solid var(--item-accent, #22d3ee);
+}
+
+.momentumStoreItem.is-armed {
+  border-color: rgba(52, 211, 153, 0.55);
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.14);
+}
+
+.momentumStoreItemTop,
+.momentumSkinPreviewRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.momentumStoreIcon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid color-mix(in srgb, var(--item-accent, #22d3ee) 45%, transparent);
+}
+
+.momentumSkinOrb {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.18);
+}
+
+.momentumStoreItemInfo {
+  min-width: 0;
+  flex: 1;
+}
+
+.momentumStoreItemName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.momentumOwnedBadge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+}
+
+.momentumStoreItemDesc {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+
+.momentumLevelTrack {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.momentumLevelPip {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.momentumLevelPip.is-filled {
+  background: var(--item-accent, #22d3ee);
+  box-shadow: 0 0 8px var(--item-accent, #22d3ee);
+}
+
+.momentumLevelLabel {
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+  margin-left: 4px;
+}
+
+.momentumStoreItemEffect {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: #cbd5e1;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(2, 6, 20, 0.55);
+}
+
+.momentumNextEffect {
+  color: var(--item-accent, #34d399);
+  font-weight: 700;
+}
+
+.momentumBoosterActions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.momentumBuyBtn,
+.momentumArmBtn {
+  min-height: 40px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 11px;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.momentumBuyBtn.is-affordable {
+  background: linear-gradient(135deg, #22d3ee, #34d399);
+  color: #030712;
+  border-color: transparent;
+}
+
+.momentumBuyBtn.is-affordable:hover {
+  filter: brightness(1.08);
+}
+
+.momentumBuyBtn.is-max {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+}
+
+.momentumBuyBtn:disabled,
+.momentumArmBtn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.momentumArmBtn:not(:disabled) {
+  border-color: rgba(52, 211, 153, 0.38);
+  color: #a7f3d0;
+}
+
+.momentumArmBtn.is-active {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: #34d399;
+  color: #6ee7b7;
+}
+
+.momentumStoreFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.momentumStoreHint {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+@keyframes momentum-bounce-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.5);
+    opacity: 0;
+  }
+  65% {
+    transform: translate(-50%, -50%) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes momentum-confetti {
+  0% {
+    transform: translateY(-40px) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(620px) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+@container (max-width: 500px) {
+  .game-hud-glass {
+    top: 10px;
+    left: 10px;
+    padding: 8px 11px;
+    min-width: 118px;
+  }
+
+  .game-speed-value {
+    font-size: 18px;
+  }
+
+  .game-hud-top-right {
+    top: 10px;
+    right: 10px;
+    gap: 5px;
+  }
+
+  .game-mini-pill {
+    padding: 6px 8px;
+    min-width: 50px;
+  }
+
+  .game-mini-pill-value {
+    font-size: 14px;
+  }
+
+  .game-powerup-bar {
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  .game-powerup-chip {
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 960px) {
+  .momentumLayout {
+    grid-template-columns: 1fr;
+  }
+
+  .game-canvas-frame {
+    min-height: 410px;
+    height: clamp(390px, 56vh, 520px);
+  }
+}
+
+@media (pointer: coarse) {
+  .momentumSoundBtn,
+  .momentumStoreLaunchBtn,
+  .momentumStoreCloseBtn,
+  .momentumBuyBtn,
+  .momentumArmBtn {
+    min-height: 44px;
+  }
+
+  .game-pump-btn,
+  .game-hop-btn,
+  .game-dash-btn {
+    min-height: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-feedback-banner,
+  .game-confetti-piece {
+    animation: none;
+  }
+}

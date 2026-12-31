@@ -7,4 +7,5 @@ export type RoutineCompletion = {
   exerciseCount: number
   exercises?: Exercise[]
   completedAt: string
+  durationSeconds?: number
 }

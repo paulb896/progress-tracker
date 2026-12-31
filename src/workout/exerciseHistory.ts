@@ -1,10 +1,12 @@
 import type { Exercise } from '../routines/types'
 import type { RoutineCompletion } from '../completions/types'
+import { calcExerciseTotalVolume as calcVolume, getExerciseMaxWeight } from '../routines/setWeights'
 
 export type ExerciseLastPerformance = {
   sets?: number
   reps?: number
   weight?: number
+  setWeights?: number[]
   timeSeconds?: number
   completedAt: string
 }
@@ -26,14 +28,10 @@ export const estimate1RM = (weight: number | undefined, reps: number | undefined
   return clampedReps > 1 ? Math.round(weight * (1 + clampedReps / 30)) : Math.round(weight)
 }
 
-/** Total volume for a single exercise (sets × reps × weight). */
-export const calcExerciseTotalVolume = (ex: Pick<Exercise, 'sets' | 'reps' | 'weight' | 'supersetWith'>): number => {
-  const sets = isNum(ex.sets) ? ex.sets : 0
-  const reps = isNum(ex.reps) ? ex.reps : 0
-  const main = isNum(ex.weight) ? ex.weight : 0
-  const partner = isNum(ex.supersetWith?.weight) ? ex.supersetWith.weight : 0
-  return sets * reps * (main + partner)
-}
+/** Total volume for a single exercise (supports both uniform & per-set weights). */
+export const calcExerciseTotalVolume = (
+  ex: Pick<Exercise, 'sets' | 'reps' | 'weight' | 'setWeights' | 'supersetWith'>
+): number => calcVolume(ex)
 
 /**
  * Builds a lookup map of normalized exercise name -> historical performance & PR stats
@@ -68,6 +66,7 @@ export const buildExerciseHistoryMap = (
           sets: ex.sets,
           reps: ex.reps,
           weight: ex.weight,
+          setWeights: ex.setWeights,
           timeSeconds: ex.timeSeconds,
           completedAt: completion.completedAt,
         }
@@ -78,13 +77,14 @@ export const buildExerciseHistoryMap = (
         seenInThisSession.add(key)
       }
 
-      if (isNum(ex.weight) && ex.weight > 0) {
-        if (existing.bestWeight === null || ex.weight > existing.bestWeight) {
-          existing.bestWeight = ex.weight
+      const maxWeight = getExerciseMaxWeight(ex)
+      if (isNum(maxWeight) && maxWeight > 0) {
+        if (existing.bestWeight === null || maxWeight > existing.bestWeight) {
+          existing.bestWeight = maxWeight
         }
       }
 
-      const est = estimate1RM(ex.weight, ex.reps)
+      const est = estimate1RM(maxWeight, ex.reps)
       if (est !== null && (existing.best1RM === null || est > existing.best1RM)) {
         existing.best1RM = est
       }
@@ -115,8 +115,9 @@ export const detectLivePR = (
   if (!history || history.sessionsCount === 0) {
     return { isWeightPR: false, is1RMPR: false, isAnyPR: false }
   }
-  const currentWeight = isNum(ex.weight) && ex.weight > 0 ? ex.weight : null
-  const current1RM = estimate1RM(ex.weight, ex.reps)
+  const peakWeight = getExerciseMaxWeight(ex)
+  const currentWeight = isNum(peakWeight) && peakWeight > 0 ? peakWeight : null
+  const current1RM = estimate1RM(peakWeight, ex.reps)
 
   const isWeightPR =
     currentWeight !== null &&

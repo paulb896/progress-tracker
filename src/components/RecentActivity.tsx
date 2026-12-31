@@ -1,6 +1,7 @@
 import React from 'react'
 import type { RoutineCompletion } from '../completions/types'
 import { getPeriodicElement } from '../app/periodicTable'
+import { calcExerciseTotalVolume } from '../routines/setWeights'
 
 type RecentActivityProps = {
   completions: RoutineCompletion[]
@@ -11,16 +12,7 @@ const numberFormatter = new Intl.NumberFormat()
 
 const completionVolume = (c: RoutineCompletion): number => {
   if (!c.exercises?.length) return 0
-  return c.exercises.reduce((acc, ex) => {
-    const sets = typeof ex.sets === 'number' && Number.isFinite(ex.sets) ? ex.sets : 0
-    const reps = typeof ex.reps === 'number' && Number.isFinite(ex.reps) ? ex.reps : 0
-    const weight = typeof ex.weight === 'number' && Number.isFinite(ex.weight) ? ex.weight : 0
-    const supersetWeight =
-      typeof ex.supersetWith?.weight === 'number' && Number.isFinite(ex.supersetWith.weight)
-        ? ex.supersetWith.weight
-        : 0
-    return acc + sets * reps * (weight + supersetWeight)
-  }, 0)
+  return c.exercises.reduce((acc, ex) => acc + calcExerciseTotalVolume(ex), 0)
 }
 
 export const RecentActivity = ({ completions, onViewCompletion }: RecentActivityProps) => {

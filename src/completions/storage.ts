@@ -9,6 +9,7 @@ type StorageShape = {
 const isString = (v: unknown): v is string => typeof v === 'string'
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString)
+const isNumberArray = (v: unknown): v is number[] => Array.isArray(v) && v.every(isNumber)
 
 const isExercise = (v: unknown): boolean => {
   if (!v || typeof v !== 'object') return false
@@ -17,11 +18,13 @@ const isExercise = (v: unknown): boolean => {
   const sets = obj.sets
   const reps = obj.reps
   const weight = obj.weight
+  const setWeights = obj.setWeights
   const timeSeconds = obj.timeSeconds
   return isString(obj.id) && isString(obj.name) && (imageUrls === undefined || isStringArray(imageUrls))
     && (sets === undefined || isNumber(sets))
     && (reps === undefined || isNumber(reps))
     && (weight === undefined || isNumber(weight))
+    && (setWeights === undefined || isNumberArray(setWeights))
     && (timeSeconds === undefined || isNumber(timeSeconds))
 }
 

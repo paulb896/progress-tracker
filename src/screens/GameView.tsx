@@ -141,6 +141,9 @@ export const GameView = ({ onBack }: GameViewProps) => {
   const [isVictory, setIsVictory] = useState(false)
   const [runId, setRunId] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const stageRef = useRef<HTMLElement | null>(null)
+  const isNativeFullscreenRef = useRef(false)
 
   const previewLoadout = useMemo(() => buildRunLoadout(store), [store])
   const [activeRunLoadout, setActiveRunLoadout] = useState<RunLoadout>(() => previewLoadout)
@@ -475,11 +478,133 @@ export const GameView = ({ onBack }: GameViewProps) => {
     setIsMuted(next)
   }, [])
 
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false)
+    isNativeFullscreenRef.current = false
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null
+      webkitExitFullscreen?: () => Promise<void> | void
+    }
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      try {
+        const res = doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.()
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          ;(res as Promise<void>).catch(() => {})
+        }
+      } catch {
+        // Ignore native exit errors
+      }
+    }
+  }, [])
+
+  const enterFullscreen = useCallback(() => {
+    setIsFullscreen(true)
+    const el = stageRef.current as (HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void
+    }) | null
+    if (!el) return
+    try {
+      const req = el.requestFullscreen
+        ? el.requestFullscreen()
+        : el.webkitRequestFullscreen?.()
+      if (req && typeof (req as Promise<void>).then === 'function') {
+        ;(req as Promise<void>)
+          .then(() => {
+            isNativeFullscreenRef.current = true
+          })
+          .catch(() => {
+            // Stay cleanly in CSS immersive fullscreen fallback (e.g. iOS Safari / embedded webview)
+            isNativeFullscreenRef.current = false
+          })
+      }
+    } catch {
+      isNativeFullscreenRef.current = false
+    }
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      exitFullscreen()
+    } else {
+      enterFullscreen()
+    }
+  }, [enterFullscreen, exitFullscreen, isFullscreen])
+
+  useEffect(() => {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null }
+    const onFsChange = () => {
+      const activeNative = !!(doc.fullscreenElement || doc.webkitFullscreenElement)
+      if (activeNative) {
+        isNativeFullscreenRef.current = true
+        setIsFullscreen(true)
+      } else if (isNativeFullscreenRef.current) {
+        isNativeFullscreenRef.current = false
+        setIsFullscreen(false)
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen && !isStoreOpenRef.current) {
+        exitFullscreen()
+      }
+    }
+
+    document.addEventListener('fullscreenchange', onFsChange)
+    document.addEventListener('webkitfullscreenchange', onFsChange)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange)
+      document.removeEventListener('webkitfullscreenchange', onFsChange)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exitFullscreen, isFullscreen])
+
+  useEffect(() => {
+    if (!isFullscreen) return
+    const prevOverflow = document.body.style.overflow
+    const prevOverscroll = document.documentElement.style.overscrollBehavior
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overscrollBehavior = 'none'
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      document.body.style.overflow = prevOverflow
+      document.documentElement.style.overscrollBehavior = prevOverscroll
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+    }
+  }, [isFullscreen])
+
+  useEffect(() => {
+    return () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null
+        webkitExitFullscreen?: () => Promise<void> | void
+      }
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        try {
+          const res = doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.()
+          if (res && typeof (res as Promise<void>).catch === 'function') {
+            ;(res as Promise<void>).catch(() => {})
+          }
+        } catch {
+          // Ignore unmount cleanup errors
+        }
+      }
+    }
+  }, [])
+
   const openStore = useCallback(() => {
     inputRef.current.pump = false
     gameAudio.stopPump()
+    if (isFullscreen) {
+      exitFullscreen()
+    }
     setIsStoreOpen(true)
-  }, [])
+  }, [exitFullscreen, isFullscreen])
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -554,6 +679,17 @@ export const GameView = ({ onBack }: GameViewProps) => {
             <span aria-hidden="true">{isMuted ? '🔇' : '🔊'}</span>
             <span>{isMuted ? 'MUTED' : 'SFX'}</span>
           </button>
+          <button
+            type="button"
+            className={`momentumFullscreenBtn${isFullscreen ? ' is-active' : ''}`}
+            onClick={toggleFullscreen}
+            aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen mode' : 'Enter fullscreen mode'}
+            title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Play in fullscreen'}
+          >
+            <span aria-hidden="true">{isFullscreen ? '✕' : '⛶'}</span>
+            <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
+          </button>
         </div>
       </header>
 
@@ -561,7 +697,8 @@ export const GameView = ({ onBack }: GameViewProps) => {
       <div className="momentumLayout">
         {/* Unified 3D Viewport + Flush Mobile/Desktop Control Dock */}
         <section
-          className={`momentumStageColumn${
+          ref={stageRef}
+          className={`momentumStageColumn${isFullscreen ? ' is-fullscreen' : ''}${
             hud.damageFlash
               ? ' is-damaged'
               : isDashing
@@ -786,6 +923,19 @@ export const GameView = ({ onBack }: GameViewProps) => {
                 ))}
               </div>
             )}
+
+            {/* Floating Mobile-Friendly Fullscreen Toggle Button */}
+            <button
+              type="button"
+              className={`game-fullscreen-fab${isFullscreen ? ' is-active' : ''}`}
+              onClick={toggleFullscreen}
+              aria-pressed={isFullscreen}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
+            >
+              <span aria-hidden="true">{isFullscreen ? '✕' : '⛶'}</span>
+              {isFullscreen ? <span className="game-fullscreen-fab-label">EXIT</span> : null}
+            </button>
 
             {/* Start / Game Over Overlay */}
             {!isPlaying && (

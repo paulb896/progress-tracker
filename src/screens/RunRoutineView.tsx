@@ -18,6 +18,17 @@ import {
   estimate1RM,
   playTimerChime,
 } from '../workout/exerciseHistory'
+import {
+  buildRampSetWeights,
+  calcExerciseTotalVolume,
+  calcSingleSetVolume,
+  getEffectiveSetWeights,
+  getExerciseMaxWeight,
+  getExerciseWeightSummary,
+  getSetWeight,
+  hasVaryingSetWeights,
+  resizeSetWeights,
+} from '../routines/setWeights'
 import './RunRoutineView.css'
 
 type RunRoutineViewProps = {
@@ -42,6 +53,7 @@ type MetaPatch = Partial<{
   sets: number | undefined
   reps: number | undefined
   weight: number | undefined
+  setWeights: number[] | undefined
   timeSeconds: number | undefined
   notes: string | undefined
   supersetWeight: number | undefined
@@ -214,19 +226,12 @@ const formatRestCountdown = (totalSeconds: number) => {
 
 const numberFormatter = new Intl.NumberFormat()
 
-/** Single-set volume = reps × (weight + supersetPartnerWeight). */
-const singleSetVolume = (ex: Exercise): number => {
-  const reps = isNum(ex.reps) ? ex.reps : 0
-  const main = isNum(ex.weight) ? ex.weight : 0
-  const partner = isNum(ex.supersetWith?.weight) ? ex.supersetWith.weight : 0
-  return reps * (main + partner)
-}
+/** Single-set volume = reps × (setWeight + supersetPartnerWeight). */
+const singleSetVolume = (ex: Exercise, setNumber = 1): number => calcSingleSetVolume(ex, setNumber)
 
-/** Total planned volume for an exercise across its sets. */
-const exerciseVolume = (ex: Exercise): number => {
-  const sets = isNum(ex.sets) ? ex.sets : 0
-  return sets * singleSetVolume(ex)
-}
+/** Total planned volume for an exercise across its sets (supports per-set weights). */
+const exerciseVolume = (ex: Exercise): number =>
+  calcExerciseTotalVolume({ ...ex, sets: isNum(ex.sets) ? ex.sets : ex.setWeights?.length })
 
 const getSupersetImageUrls = (ex: Exercise): string[] => {
   if (!ex.supersetWith) return []
@@ -464,11 +469,31 @@ type ExerciseControlsProps = {
   ex: Exercise
   size?: 'lg' | 'md'
   onPatch: (patch: MetaPatch) => void
+  onAdjustActiveSetWeight?: (delta: number) => void
+  activeSetNum?: number
+  varyingSetWeights?: boolean
   showTime?: boolean
 }
 
-const ExerciseControls = ({ ex, size = 'md', onPatch, showTime = true }: ExerciseControlsProps) => {
+const ExerciseControls = ({
+  ex,
+  size = 'md',
+  onPatch,
+  onAdjustActiveSetWeight,
+  activeSetNum = 1,
+  varyingSetWeights = false,
+  showTime = true,
+}: ExerciseControlsProps) => {
   const displayedSets = getTargetSets(ex)
+  const activeWeight = varyingSetWeights ? getSetWeight(ex, activeSetNum) : ex.weight
+  const weightLabel = varyingSetWeights ? `Set ${activeSetNum} Wt` : 'Weight'
+  const adjustWeight = (delta: number) => {
+    if (varyingSetWeights && onAdjustActiveSetWeight) {
+      onAdjustActiveSetWeight(delta)
+    } else {
+      onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, delta) })
+    }
+  }
   return (
     <>
       <MetaStepper
@@ -491,14 +516,14 @@ const ExerciseControls = ({ ex, size = 'md', onPatch, showTime = true }: Exercis
       />
       <MetaStepper
         size={size}
-        label="Weight"
+        label={weightLabel}
         unit="lbs"
-        value={isNum(ex.weight) ? ex.weight : '—'}
+        value={isNum(activeWeight) ? activeWeight : '—'}
         steps={[
-          { label: '−5', title: '-5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, -5) }), disabled: !isNum(ex.weight) || ex.weight <= 5 },
-          { label: '−2.5', title: '-2.5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, -2.5) }), disabled: !isNum(ex.weight) || ex.weight <= 2.5 },
-          { label: '+2.5', title: '+2.5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, 2.5) }) },
-          { label: '+5', title: '+5', onClick: () => onPatch({ weight: adjustOptionalPositiveNumber(ex.weight, 5) }) },
+          { label: '−5', title: '-5', onClick: () => adjustWeight(-5), disabled: !isNum(activeWeight) || activeWeight <= 5 },
+          { label: '−2.5', title: '-2.5', onClick: () => adjustWeight(-2.5), disabled: !isNum(activeWeight) || activeWeight <= 2.5 },
+          { label: '+2.5', title: '+2.5', onClick: () => adjustWeight(2.5) },
+          { label: '+5', title: '+5', onClick: () => adjustWeight(5) },
         ]}
       />
       {showTime ? (
@@ -513,6 +538,152 @@ const ExerciseControls = ({ ex, size = 'md', onPatch, showTime = true }: Exercis
         />
       ) : null}
     </>
+  )
+}
+
+/** Inline per-set weight editor allowing pyramid, ramp-up, and drop sets during a live workout. */
+const PerSetWeightsPanel = ({
+  ex,
+  checkedSets,
+  isOpen,
+  onOpen,
+  onSetWeight,
+  onApplyRamp,
+  onResetUniform,
+}: {
+  ex: Exercise
+  checkedSets: number[]
+  isOpen: boolean
+  onOpen: () => void
+  onSetWeight: (setNumber: number, nextWeight: number | undefined) => void
+  onApplyRamp: (stepDelta: number) => void
+  onResetUniform: () => void
+}) => {
+  const targetSets = getTargetSets(ex)
+  const varying = hasVaryingSetWeights(ex, targetSets)
+  const expanded = isOpen || varying
+
+  if (!expanded) {
+    return (
+      <div className="ses-perSetToggleRow">
+        <button
+          type="button"
+          className="ses-perSetToggleBtn"
+          onClick={onOpen}
+          title="Set a different weight for each set (pyramid, ramp-up, or drop sets)"
+        >
+          ⚖️ Different weights per set
+        </button>
+      </div>
+    )
+  }
+
+  const weights = getEffectiveSetWeights(ex, targetSets)
+  const nextSetNum =
+    Array.from({ length: targetSets }, (_, idx) => idx + 1).find((n) => !checkedSets.includes(n)) ?? null
+
+  return (
+    <div className="ses-setWeightsPanel" role="group" aria-label={`Per-set weights for ${ex.name}`}>
+      <div className="ses-setWeightsHeader">
+        <span className="ses-setWeightsTitle">⚖️ Weight per set (lbs)</span>
+        <div className="ses-setWeightsPresets">
+          <button
+            type="button"
+            className="ses-setRampBtn"
+            onClick={() => onApplyRamp(5)}
+            title="Ramp up +5 lbs each set"
+          >
+            +5/set
+          </button>
+          <button
+            type="button"
+            className="ses-setRampBtn"
+            onClick={() => onApplyRamp(10)}
+            title="Pyramid +10 lbs each set"
+          >
+            +10/set
+          </button>
+          <button
+            type="button"
+            className="ses-setRampBtn"
+            onClick={() => onApplyRamp(-10)}
+            title="Drop −10 lbs each set"
+          >
+            −10 drop
+          </button>
+          <button
+            type="button"
+            className="ses-setRampBtn ses-setRampBtnMuted"
+            onClick={onResetUniform}
+            title="Use the same weight for every set"
+          >
+            Same weight
+          </button>
+        </div>
+      </div>
+
+      <div className="ses-setWeightsGrid">
+        {weights.map((w, idx) => {
+          const setNum = idx + 1
+          const isDone = checkedSets.includes(setNum)
+          const isNext = !isDone && setNum === nextSetNum
+          const numVal = isNum(w) ? w : undefined
+          return (
+            <div
+              key={setNum}
+              className={`ses-setWeightCard ${isDone ? 'is-done' : ''} ${isNext ? 'is-next' : ''}`}
+            >
+              <div className="ses-setWeightCardTop">
+                <span className="ses-setWeightNum">Set {setNum}</span>
+                {isDone ? (
+                  <span className="ses-setWeightBadge is-done">✓</span>
+                ) : isNext ? (
+                  <span className="ses-setWeightBadge is-next">Up</span>
+                ) : null}
+              </div>
+              <div className="ses-setWeightCtrl">
+                <button
+                  type="button"
+                  className="ses-setWeightStepBtn"
+                  onClick={() => onSetWeight(setNum, adjustOptionalPositiveNumber(numVal, -5))}
+                  disabled={!isNum(numVal) || numVal <= 5}
+                  aria-label={`Decrease Set ${setNum} weight by 5 lbs`}
+                >
+                  −5
+                </button>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="ses-setWeightInput"
+                  value={isNum(numVal) ? String(numVal) : ''}
+                  placeholder="lbs"
+                  aria-label={`Set ${setNum} weight in pounds`}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim()
+                    if (!raw) {
+                      onSetWeight(setNum, undefined)
+                      return
+                    }
+                    const parsed = Number(raw)
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      onSetWeight(setNum, Math.round(parsed * 10) / 10)
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ses-setWeightStepBtn"
+                  onClick={() => onSetWeight(setNum, adjustOptionalPositiveNumber(numVal, 5))}
+                  aria-label={`Increase Set ${setNum} weight by 5 lbs`}
+                >
+                  +5
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -548,6 +719,7 @@ const SetCheckoffBar = ({
   variant?: 'spotlight' | 'row'
 }) => {
   const targetSets = getTargetSets(ex)
+  const varying = hasVaryingSetWeights(ex, targetSets)
   const doneSetsCount = checkedSets.filter((n) => n >= 1 && n <= targetSets).length
   const nextSetNum =
     Array.from({ length: targetSets }, (_, idx) => idx + 1).find((n) => !checkedSets.includes(n)) ?? null
@@ -570,6 +742,7 @@ const SetCheckoffBar = ({
           const setNum = idx + 1
           const isSetDone = checkedSets.includes(setNum)
           const isNextSet = !isSetDone && setNum === nextSetNum
+          const setWeight = getSetWeight(ex, setNum)
           return (
             <button
               key={setNum}
@@ -577,7 +750,7 @@ const SetCheckoffBar = ({
               className={`ses-setPill ${isSetDone ? 'is-done' : ''} ${isNextSet ? 'is-next' : ''}`}
               onClick={() => onToggleSet(setNum)}
               aria-pressed={isSetDone}
-              aria-label={`${isSetDone ? 'Uncheck' : 'Check'} ${ex.name} Set ${setNum}`}
+              aria-label={`${isSetDone ? 'Uncheck' : 'Check'} ${ex.name} Set ${setNum}${isNum(setWeight) ? ` at ${setWeight} lbs` : ''}`}
             >
               <span className="ses-setPillCheck" aria-hidden="true">
                 {isSetDone ? <CheckIcon size={11} /> : setNum}
@@ -585,7 +758,9 @@ const SetCheckoffBar = ({
               <span className="ses-setPillText">
                 Set {setNum}
                 {isNum(ex.reps) ? <small> · {ex.reps}r</small> : null}
-                {isNum(ex.weight) ? <small> @ {ex.weight}</small> : null}
+                {isNum(setWeight) ? (
+                  <small className={varying ? 'ses-setPillWeight' : undefined}> @ {setWeight}</small>
+                ) : null}
               </span>
             </button>
           )
@@ -619,10 +794,12 @@ const getPlateHeightPx = (weight: number): number => {
 /** 2D Barbell Plate Stack Strip for exercises >= 45 lbs */
 const PlateBreakdownStrip = ({
   weight,
+  setLabel,
   onVisualize,
   onSelectWeight,
 }: {
   weight: number | undefined
+  setLabel?: string
   onVisualize: () => void
   onSelectWeight?: (weight: number) => void
 }) => {
@@ -655,7 +832,7 @@ const PlateBreakdownStrip = ({
           <span className="ses-barbellTip" />
         </div>
 
-        <span className="ses-plateStripLabel">Per side:</span>
+        <span className="ses-plateStripLabel">{setLabel ? `${setLabel} · Per side:` : 'Per side:'}</span>
         {plates.length > 0 ? (
           <div className="ses-plateChipList">
             {plates.map((p, idx) => (
@@ -706,8 +883,9 @@ const WarmupAnd1RMGuide = ({
   onSelectWeight: (weight: number) => void
 }) => {
   const [checkedWarmups, setCheckedWarmups] = React.useState<Record<number, boolean>>({})
-  const ramp = computeWarmupRamp(ex.weight)
-  const est1RM = estimate1RM(ex.weight, ex.reps)
+  const peakWeight = getExerciseMaxWeight(ex)
+  const ramp = computeWarmupRamp(peakWeight)
+  const est1RM = estimate1RM(peakWeight, ex.reps)
 
   React.useEffect(() => {
     setCheckedWarmups({})
@@ -868,8 +1046,10 @@ export const RunRoutineView = ({
   })
 
   const [expandedByExerciseId, setExpandedByExerciseId] = React.useState<Record<string, boolean>>({})
+  const [perSetOpenByExerciseId, setPerSetOpenByExerciseId] = React.useState<Record<string, boolean>>({})
   const [justCompletedExerciseId, setJustCompletedExerciseId] = React.useState<string | null>(null)
   const [plateCalcExerciseId, setPlateCalcExerciseId] = React.useState<string | null>(null)
+  const [plateCalcSetNum, setPlateCalcSetNum] = React.useState<number>(1)
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false)
   const [pickerState, setPickerState] = React.useState<PickerState>({ open: false })
   const [editingSpotlightNote, setEditingSpotlightNote] = React.useState(false)
@@ -979,11 +1159,13 @@ export const RunRoutineView = ({
     }
   }, [nextUndoneId, nextUndoneTime])
 
-  // Volume & sets metrics
+  // Volume & sets metrics (sums exact per-set weights for checked sets)
   const completedVolume = routine.exercises.reduce((acc, ex) => {
     if (doneByExerciseId[ex.id]) return acc + exerciseVolume(ex)
-    const checkedCount = getCheckedSetsForExercise(ex).length
-    if (checkedCount > 0) return acc + checkedCount * singleSetVolume(ex)
+    const checkedSets = getCheckedSetsForExercise(ex)
+    if (checkedSets.length > 0) {
+      return acc + checkedSets.reduce((sum, setNum) => sum + singleSetVolume(ex, setNum), 0)
+    }
     return acc
   }, 0)
 
@@ -1383,15 +1565,79 @@ export const RunRoutineView = ({
       const nextExercises = routine.exercises.map((ex) => {
         if (ex.id !== exerciseId) return ex
         const { supersetWeight, ...rest } = patch
-        const base = { ...ex, ...rest }
+        const base: Exercise = { ...ex, ...rest }
         if ('supersetWeight' in patch && base.supersetWith) {
           base.supersetWith = { ...base.supersetWith, weight: supersetWeight }
+        }
+        if ('sets' in patch && !('setWeights' in patch) && Array.isArray(base.setWeights) && isNum(base.sets)) {
+          base.setWeights = resizeSetWeights(base.setWeights, base.sets, base.weight)
+          const positives = base.setWeights.filter((w) => isNum(w) && w > 0)
+          if (positives.length > 0) {
+            base.weight = Math.max(...positives)
+          }
         }
         return base
       })
       onUpdateRoutine({ ...routine, exercises: nextExercises })
     },
     [onUpdateRoutine, routine]
+  )
+
+  const updateExerciseSetWeight = React.useCallback(
+    (ex: Exercise, setNumber: number, nextWeight: number | undefined) => {
+      const targetSets = getTargetSets(ex)
+      const current = resizeSetWeights(ex.setWeights, targetSets, ex.weight)
+      const idx = Math.max(0, Math.min(targetSets - 1, setNumber - 1))
+      current[idx] = isNum(nextWeight) && nextWeight > 0 ? Math.round(nextWeight * 10) / 10 : 0
+      const positives = current.filter((w) => isNum(w) && w > 0)
+      updateExerciseMeta(ex.id, {
+        sets: isNum(ex.sets) ? ex.sets : targetSets,
+        setWeights: current,
+        weight: positives.length > 0 ? Math.max(...positives) : undefined,
+      })
+    },
+    [updateExerciseMeta]
+  )
+
+  const applyExerciseRamp = React.useCallback(
+    (ex: Exercise, stepDelta: number) => {
+      const targetSets = getTargetSets(ex)
+      const base = getSetWeight(ex, 1) ?? ex.weight
+      const ramped = buildRampSetWeights(base, targetSets, stepDelta)
+      setPerSetOpenByExerciseId((prev) => ({ ...prev, [ex.id]: true }))
+      updateExerciseMeta(ex.id, {
+        sets: isNum(ex.sets) ? ex.sets : targetSets,
+        setWeights: ramped,
+        weight: Math.max(...ramped),
+      })
+    },
+    [updateExerciseMeta]
+  )
+
+  const resetExerciseUniformWeight = React.useCallback(
+    (ex: Exercise) => {
+      const targetSets = getTargetSets(ex)
+      const fallback = getSetWeight(ex, 1) ?? getExerciseMaxWeight(ex)
+      setPerSetOpenByExerciseId((prev) => ({ ...prev, [ex.id]: false }))
+      updateExerciseMeta(ex.id, {
+        sets: isNum(ex.sets) ? ex.sets : targetSets,
+        setWeights: undefined,
+        weight: fallback,
+      })
+    },
+    [updateExerciseMeta]
+  )
+
+  const openPlateCalcForExercise = React.useCallback(
+    (ex: Exercise, preferredSetNum?: number) => {
+      const targetSets = getTargetSets(ex)
+      const checked = getCheckedSetsForExercise(ex)
+      const nextUnchecked =
+        Array.from({ length: targetSets }, (_, idx) => idx + 1).find((n) => !checked.includes(n)) ?? 1
+      setPlateCalcSetNum(preferredSetNum ?? nextUnchecked)
+      setPlateCalcExerciseId(ex.id)
+    },
+    [getCheckedSetsForExercise]
   )
 
   const moveExercise = React.useCallback(
@@ -1512,6 +1758,11 @@ export const RunRoutineView = ({
     : 1
   const nextHistory = nextUndone ? historyMap.get(nextUndone.name.trim().toLowerCase()) : undefined
   const nextPR = nextUndone ? detectLivePR(nextUndone, nextHistory) : { isWeightPR: false, is1RMPR: false, isAnyPR: false }
+  const nextVaryingWeights = nextUndone ? hasVaryingSetWeights(nextUndone, nextTargetSets) : false
+  const nextActiveSetWeight = nextUndone ? getSetWeight(nextUndone, nextUncheckedSetNum) : undefined
+  const nextHistoryWeightSummary = nextHistory?.last ? getExerciseWeightSummary(nextHistory.last) : null
+  const nextHistoryPeakWeight = nextHistory?.last ? getExerciseMaxWeight(nextHistory.last) : undefined
+  const nextCurrentPeakWeight = nextUndone ? getExerciseMaxWeight(nextUndone) : undefined
 
   const filteredExercises = React.useMemo(() => {
     return routine.exercises
@@ -1876,26 +2127,38 @@ export const RunRoutineView = ({
                   <strong>Last time:</strong>{' '}
                   {isNum(nextHistory.last.sets) ? `${nextHistory.last.sets}×` : ''}
                   {isNum(nextHistory.last.reps) ? `${nextHistory.last.reps}` : '—'}
-                  {isNum(nextHistory.last.weight) ? ` @ ${nextHistory.last.weight} lbs` : ''}
+                  {nextHistoryWeightSummary ? ` @ ${nextHistoryWeightSummary}` : ''}
                   {isNum(nextHistory.last.timeSeconds)
                     ? ` · ${formatDuration(nextHistory.last.timeSeconds)}`
                     : ''}
                   {nextHistory.bestWeight ? ` · Best ${nextHistory.bestWeight} lbs` : ''}
                 </span>
                 <div className="ses-overloadBtns">
-                  {isNum(nextHistory.last.weight) &&
-                  (!isNum(nextUndone.weight) || nextUndone.weight <= nextHistory.last.weight) ? (
+                  {isNum(nextHistoryPeakWeight) &&
+                  (!isNum(nextCurrentPeakWeight) || nextCurrentPeakWeight <= nextHistoryPeakWeight) ? (
                     <button
                       type="button"
                       className="ses-overloadBtn"
-                      onClick={() =>
-                        updateExerciseMeta(nextUndone.id, {
-                          weight: nextHistory.last!.weight! + 5,
-                        })
-                      }
+                      onClick={() => {
+                        if (nextVaryingWeights) {
+                          const bumped = resizeSetWeights(
+                            nextUndone.setWeights,
+                            nextTargetSets,
+                            nextUndone.weight
+                          ).map((w) => (isNum(w) && w > 0 ? Math.round((w + 5) * 10) / 10 : nextHistoryPeakWeight + 5))
+                          updateExerciseMeta(nextUndone.id, {
+                            setWeights: bumped,
+                            weight: Math.max(...bumped),
+                          })
+                        } else {
+                          updateExerciseMeta(nextUndone.id, {
+                            weight: nextHistoryPeakWeight + 5,
+                          })
+                        }
+                      }}
                       title="Progressive overload: bump weight +5 lbs over last session"
                     >
-                      +5 lbs ({nextHistory.last.weight + 5})
+                      +5 lbs ({nextHistoryPeakWeight + 5})
                     </button>
                   ) : null}
                   {isNum(nextHistory.last.reps) &&
@@ -2017,19 +2280,59 @@ export const RunRoutineView = ({
                 ex={nextUndone}
                 size="lg"
                 showTime={isNum(nextUndone.timeSeconds)}
+                activeSetNum={nextUncheckedSetNum}
+                varyingSetWeights={nextVaryingWeights}
+                onAdjustActiveSetWeight={(delta) =>
+                  updateExerciseSetWeight(
+                    nextUndone,
+                    nextUncheckedSetNum,
+                    adjustOptionalPositiveNumber(nextActiveSetWeight, delta)
+                  )
+                }
                 onPatch={(patch) => updateExerciseMeta(nextUndone.id, patch)}
               />
             </div>
 
+            <PerSetWeightsPanel
+              ex={nextUndone}
+              checkedSets={nextCheckedSets}
+              isOpen={!!perSetOpenByExerciseId[nextUndone.id]}
+              onOpen={() => {
+                setPerSetOpenByExerciseId((prev) => ({ ...prev, [nextUndone.id]: true }))
+                if (!nextUndone.setWeights) {
+                  updateExerciseMeta(nextUndone.id, {
+                    sets: isNum(nextUndone.sets) ? nextUndone.sets : nextTargetSets,
+                    setWeights: resizeSetWeights(undefined, nextTargetSets, nextUndone.weight),
+                  })
+                }
+              }}
+              onSetWeight={(setNum, nextW) => updateExerciseSetWeight(nextUndone, setNum, nextW)}
+              onApplyRamp={(delta) => applyExerciseRamp(nextUndone, delta)}
+              onResetUniform={() => resetExerciseUniformWeight(nextUndone)}
+            />
+
             <PlateBreakdownStrip
-              weight={nextUndone.weight}
-              onVisualize={() => setPlateCalcExerciseId(nextUndone.id)}
-              onSelectWeight={(w) => updateExerciseMeta(nextUndone.id, { weight: w })}
+              weight={nextActiveSetWeight}
+              setLabel={nextVaryingWeights ? `Set ${nextUncheckedSetNum}` : undefined}
+              onVisualize={() => openPlateCalcForExercise(nextUndone, nextUncheckedSetNum)}
+              onSelectWeight={(w) => {
+                if (nextVaryingWeights) {
+                  updateExerciseSetWeight(nextUndone, nextUncheckedSetNum, w)
+                } else {
+                  updateExerciseMeta(nextUndone.id, { weight: w })
+                }
+              }}
             />
 
             <WarmupAnd1RMGuide
               ex={nextUndone}
-              onSelectWeight={(w) => updateExerciseMeta(nextUndone.id, { weight: w })}
+              onSelectWeight={(w) => {
+                if (nextVaryingWeights) {
+                  updateExerciseSetWeight(nextUndone, nextUncheckedSetNum, w)
+                } else {
+                  updateExerciseMeta(nextUndone.id, { weight: w })
+                }
+              }}
             />
 
             {afterNext ? (
@@ -2039,7 +2342,7 @@ export const RunRoutineView = ({
                   {isNum(afterNext.sets) && isNum(afterNext.reps) ? (
                     <span className="ses-spotThenMeta">
                       {' '}· {afterNext.sets}×{afterNext.reps}
-                      {isNum(afterNext.weight) ? ` @ ${afterNext.weight} lbs` : ''}
+                      {getExerciseWeightSummary(afterNext) ? ` @ ${getExerciseWeightSummary(afterNext)}` : ''}
                     </span>
                   ) : null}
                 </div>
@@ -2210,14 +2513,19 @@ export const RunRoutineView = ({
                   .join(' ')
 
                 const setsText = getTargetSets(ex)
+                const rowVaryingWeights = hasVaryingSetWeights(ex, setsText)
+                const rowNextSetNum =
+                  Array.from({ length: setsText }, (_, idx) => idx + 1).find((n) => !checkedSets.includes(n)) ?? 1
+                const rowActiveWeight = getSetWeight(ex, rowNextSetNum)
+                const rowWeightSummary = getExerciseWeightSummary(ex)
                 const rowSetPct = setsText > 0 ? Math.min(100, Math.round((checkedSets.length / setsText) * 100)) : 0
                 const metaParts: string[] = []
                 metaParts.push(`${setsText} × ${isNum(ex.reps) ? ex.reps : '—'}`)
-                if (isNum(ex.weight)) {
+                if (rowWeightSummary) {
                   metaParts.push(
-                    isSuperset && isNum(ex.supersetWith?.weight)
+                    isSuperset && isNum(ex.supersetWith?.weight) && !rowVaryingWeights
                       ? `${ex.weight} / ${ex.supersetWith.weight} lbs`
-                      : `${ex.weight} lbs`
+                      : rowWeightSummary
                   )
                 }
                 if (isNum(ex.timeSeconds)) {
@@ -2396,12 +2704,43 @@ export const RunRoutineView = ({
                       <div className="ses-rowBody">
                         <div className="ses-rowControls">
                           <div className="ses-controlGrid">
-                            <ExerciseControls ex={ex} onPatch={(patch) => updateExerciseMeta(ex.id, patch)} />
+                            <ExerciseControls
+                              ex={ex}
+                              activeSetNum={rowNextSetNum}
+                              varyingSetWeights={rowVaryingWeights}
+                              onAdjustActiveSetWeight={(delta) =>
+                                updateExerciseSetWeight(
+                                  ex,
+                                  rowNextSetNum,
+                                  adjustOptionalPositiveNumber(rowActiveWeight, delta)
+                                )
+                              }
+                              onPatch={(patch) => updateExerciseMeta(ex.id, patch)}
+                            />
                           </div>
 
+                          <PerSetWeightsPanel
+                            ex={ex}
+                            checkedSets={checkedSets}
+                            isOpen={!!perSetOpenByExerciseId[ex.id]}
+                            onOpen={() => {
+                              setPerSetOpenByExerciseId((prev) => ({ ...prev, [ex.id]: true }))
+                              if (!ex.setWeights) {
+                                updateExerciseMeta(ex.id, {
+                                  sets: isNum(ex.sets) ? ex.sets : setsText,
+                                  setWeights: resizeSetWeights(undefined, setsText, ex.weight),
+                                })
+                              }
+                            }}
+                            onSetWeight={(setNum, nextW) => updateExerciseSetWeight(ex, setNum, nextW)}
+                            onApplyRamp={(delta) => applyExerciseRamp(ex, delta)}
+                            onResetUniform={() => resetExerciseUniformWeight(ex)}
+                          />
+
                           <PlateBreakdownStrip
-                            weight={ex.weight}
-                            onVisualize={() => setPlateCalcExerciseId(ex.id)}
+                            weight={rowActiveWeight}
+                            setLabel={rowVaryingWeights ? `Set ${rowNextSetNum}` : undefined}
+                            onVisualize={() => openPlateCalcForExercise(ex, rowNextSetNum)}
                           />
 
                           {/* Row Note + Quick Swap & Superset Tools */}
@@ -2564,53 +2903,96 @@ export const RunRoutineView = ({
       />
 
       {/* ── Plate Calculator Dialog (<dialog>) ─────────────────── */}
-      <NativeModalDialog
-        open={plateCalcExercise !== null && typeof plateCalcExercise.weight === 'number'}
-        onClose={() => setPlateCalcExerciseId(null)}
-        className="ses-plateModal"
-        ariaLabel={plateCalcExercise ? `Plate visualizer for ${plateCalcExercise.name}` : 'Plate visualizer'}
-      >
-        {plateCalcExercise && typeof plateCalcExercise.weight === 'number' ? (
-          <div className="ses-plateModalInner">
-            <div className="plateCalcControls">
-              <div className="plateCalcPanel">
-                <div className="plateCalcWeight">
-                  {plateCalcExercise.weight} <span className="unit">LBS</span>
+      {(() => {
+        const plateVarying = plateCalcExercise ? hasVaryingSetWeights(plateCalcExercise, getTargetSets(plateCalcExercise)) : false
+        const plateTargetSets = plateCalcExercise ? getTargetSets(plateCalcExercise) : 1
+        const activePlateSetNum = Math.min(plateTargetSets, Math.max(1, plateCalcSetNum))
+        const plateWeight = plateCalcExercise
+          ? plateVarying
+            ? getSetWeight(plateCalcExercise, activePlateSetNum) ?? getExerciseMaxWeight(plateCalcExercise)
+            : plateCalcExercise.weight
+          : undefined
+        const canShowPlateCalc = plateCalcExercise !== null && typeof plateWeight === 'number' && plateWeight > 0
+
+        return (
+          <NativeModalDialog
+            open={canShowPlateCalc}
+            onClose={() => setPlateCalcExerciseId(null)}
+            className="ses-plateModal"
+            ariaLabel={plateCalcExercise ? `Plate visualizer for ${plateCalcExercise.name}` : 'Plate visualizer'}
+          >
+            {canShowPlateCalc && plateCalcExercise ? (
+              <div className="ses-plateModalInner">
+                <div className="plateCalcControls">
+                  <div className="plateCalcPanel">
+                    {plateVarying ? (
+                      <div className="ses-plateSetTabs" role="tablist" aria-label="Select set for plate calculator">
+                        {Array.from({ length: plateTargetSets }, (_, idx) => {
+                          const sNum = idx + 1
+                          const sW = getSetWeight(plateCalcExercise, sNum)
+                          return (
+                            <button
+                              key={sNum}
+                              type="button"
+                              role="tab"
+                              aria-selected={sNum === activePlateSetNum}
+                              className={`ses-plateSetTab ${sNum === activePlateSetNum ? 'is-active' : ''}`}
+                              onClick={() => setPlateCalcSetNum(sNum)}
+                            >
+                              S{sNum}{isNum(sW) ? ` · ${sW}` : ''}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+
+                    <div className="plateCalcWeight">
+                      {plateWeight} <span className="unit">LBS</span>
+                    </div>
+
+                    <div className="plateCalcButtonGroup">
+                      {[-5, -2.5, 2.5, 5].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          className="plateCalcBtn"
+                          onClick={() => {
+                            if (plateVarying) {
+                              updateExerciseSetWeight(
+                                plateCalcExercise,
+                                activePlateSetNum,
+                                adjustOptionalPositiveNumber(plateWeight, delta)
+                              )
+                            } else {
+                              updateExerciseMeta(plateCalcExercise.id, {
+                                weight: adjustOptionalPositiveNumber(plateWeight, delta),
+                              })
+                            }
+                          }}
+                          disabled={delta < 0 && plateWeight <= -delta}
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="plateCalcClose"
+                    onClick={() => setPlateCalcExerciseId(null)}
+                    aria-label="Close plate visualizer"
+                  >
+                    ✕
+                  </button>
                 </div>
 
-                <div className="plateCalcButtonGroup">
-                  {[-5, -2.5, 2.5, 5].map((delta) => (
-                    <button
-                      key={delta}
-                      type="button"
-                      className="plateCalcBtn"
-                      onClick={() =>
-                        updateExerciseMeta(plateCalcExercise.id, {
-                          weight: adjustOptionalPositiveNumber(plateCalcExercise.weight, delta),
-                        })
-                      }
-                      disabled={delta < 0 && plateCalcExercise.weight! <= -delta}
-                    >
-                      {delta > 0 ? `+${delta}` : delta}
-                    </button>
-                  ))}
-                </div>
+                <PlateCalculatorScene targetWeight={plateWeight} />
               </div>
-
-              <button
-                type="button"
-                className="plateCalcClose"
-                onClick={() => setPlateCalcExerciseId(null)}
-                aria-label="Close plate visualizer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <PlateCalculatorScene targetWeight={plateCalcExercise.weight} />
-          </div>
-        ) : null}
-      </NativeModalDialog>
+            ) : null}
+          </NativeModalDialog>
+        )
+      })()}
 
       {/* ── Cancel Confirmation Dialog (<dialog>) ──────────────── */}
       <NativeModalDialog

@@ -20,6 +20,7 @@ import {
 import type { RoutineCompletion } from '../completions/types'
 import { EXERCISE_PRESETS } from '../exercises/presets'
 import { getPeriodicElement } from '../app/periodicTable'
+import { calcExerciseTotalVolume, getExerciseMaxWeight, getExerciseSetCount } from '../routines/setWeights'
 
 type ProgressChartsProps = {
   completions: RoutineCompletion[]
@@ -73,10 +74,10 @@ export const ProgressCharts = ({
         const name = ex.name.trim()
         if (!name) return
 
-        const sets = ex.sets || 1
+        const sets = getExerciseSetCount(ex, 1)
         const reps = ex.reps || 0
-        const weight = ex.weight || 0
-        const volume = sets * reps * weight
+        const weight = getExerciseMaxWeight(ex) ?? 0
+        const volume = calcExerciseTotalVolume({ ...ex, sets })
         const est1RM =
           weight > 0
             ? reps > 1
@@ -213,9 +214,9 @@ export const ProgressCharts = ({
       c.exercises.forEach((ex) => {
         if (ex.name.trim() !== activeExerciseName.trim()) return
 
-        const sets = ex.sets || 1
+        const sets = getExerciseSetCount(ex, 1)
         const reps = ex.reps || 0
-        const weight = ex.weight || 0
+        const weight = getExerciseMaxWeight(ex) ?? 0
         const totalReps = sets * reps
 
         if (!dailyMap.has(dateKey)) {

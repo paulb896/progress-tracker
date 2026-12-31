@@ -4,6 +4,16 @@ import { resolveImageUrl } from '../app/resolveImageUrl'
 import { formatDuration } from '../app/formatDuration'
 import { EXERCISE_PRESETS } from '../exercises/presets'
 import { getPeriodicElement } from '../app/periodicTable'
+import {
+  buildRampSetWeights,
+  calcExerciseTotalVolume,
+  getEffectiveSetWeights,
+  getExerciseMaxWeight,
+  getExerciseSetCount,
+  getExerciseWeightSummary,
+  hasVaryingSetWeights,
+  normalizeSetWeightsForStorage,
+} from '../routines/setWeights'
 
 type DraftExercise = {
   id: string
@@ -12,8 +22,20 @@ type DraftExercise = {
   sets: string
   reps: string
   weight: string
+  varySetWeights: boolean
+  setWeights: string[]
   timeMins: string
   timeSecs: string
+}
+
+const resizeDraftSetWeights = (current: string[], count: number, fallbackWeight: string): string[] => {
+  const safeCount = Math.min(12, Math.max(1, count))
+  const next = current.slice(0, safeCount)
+  const lastNonEmpty = [...next].reverse().find((v) => v.trim().length > 0) ?? fallbackWeight
+  while (next.length < safeCount) {
+    next.push(lastNonEmpty)
+  }
+  return next
 }
 
 const normalizeImageUrls = (imageUrl: string): string[] | undefined => {
@@ -73,28 +95,57 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
   const [error, setError] = React.useState<string | null>(null)
   const [imagePreviewFailedById, setImagePreviewFailedById] = React.useState<Record<string, boolean>>({})
 
+  const toDraftExercises = React.useCallback(
+    (list: NonNullable<RoutineCompletion['exercises']>): DraftExercise[] =>
+      list.map((ex) => {
+        const varying = hasVaryingSetWeights(ex)
+        const count = getExerciseSetCount(ex, 0)
+        const setWeights =
+          varying && count > 0
+            ? Array.from({ length: count }, (_, idx) => {
+                const w = ex.setWeights?.[idx] ?? ex.weight
+                return typeof w === 'number' && w > 0 ? String(w) : ''
+              })
+            : []
+        return {
+          id: ex.id,
+          name: ex.name,
+          imageUrl: ex.imageUrls?.[0] ?? '',
+          sets: typeof ex.sets === 'number' ? String(ex.sets) : '',
+          reps: typeof ex.reps === 'number' ? String(ex.reps) : '',
+          weight: typeof ex.weight === 'number' ? String(ex.weight) : '',
+          varySetWeights: varying,
+          setWeights,
+          timeMins: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds / 60)) : '',
+          timeSecs: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds % 60)) : '',
+        }
+      }),
+    []
+  )
+
   React.useEffect(() => {
     const nextExercises = completion.exercises ?? []
     setIsEditing(false)
     setDraftRoutineName(completion.routineName)
-    setDraftExercises(
-      nextExercises.map((ex) => ({
-        id: ex.id,
-        name: ex.name,
-        imageUrl: ex.imageUrls?.[0] ?? '',
-        sets: typeof ex.sets === 'number' ? String(ex.sets) : '',
-        reps: typeof ex.reps === 'number' ? String(ex.reps) : '',
-        weight: typeof ex.weight === 'number' ? String(ex.weight) : '',
-        timeMins: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds / 60)) : '',
-        timeSecs: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds % 60)) : '',
-      }))
-    )
+    setDraftExercises(toDraftExercises(nextExercises))
     setImagePreviewFailedById({})
     setError(null)
-  }, [completion.id, completion.routineName, completion.exercises])
+  }, [completion.id, completion.routineName, completion.exercises, toDraftExercises])
 
   const updateDraftExercise = (id: string, patch: Partial<DraftExercise>) => {
-    setDraftExercises((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))
+    setDraftExercises((prev) =>
+      prev.map((e) => {
+        if (e.id !== id) return e
+        const next = { ...e, ...patch }
+        if (next.varySetWeights && 'sets' in patch && !('setWeights' in patch)) {
+          const parsedSets = normalizeOptionalInt(next.sets)
+          if (parsedSets) {
+            next.setWeights = resizeDraftSetWeights(next.setWeights, parsedSets, next.weight)
+          }
+        }
+        return next
+      })
+    )
 
     if (Object.prototype.hasOwnProperty.call(patch, 'imageUrl')) {
       setImagePreviewFailedById((prev) => {
@@ -104,6 +155,44 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
         return copy
       })
     }
+  }
+
+  const toggleDraftVarySetWeights = (d: DraftExercise) => {
+    if (d.varySetWeights) {
+      const parsed = d.setWeights.map(normalizeOptionalNumber).filter((n): n is number => n !== undefined)
+      const fallback = parsed.length ? String(Math.max(...parsed)) : d.weight
+      updateDraftExercise(d.id, { varySetWeights: false, setWeights: [], weight: fallback })
+      return
+    }
+    const targetSets = Math.min(12, Math.max(2, normalizeOptionalInt(d.sets) ?? 3))
+    updateDraftExercise(d.id, {
+      sets: normalizeOptionalInt(d.sets) ? d.sets : String(targetSets),
+      varySetWeights: true,
+      setWeights: resizeDraftSetWeights(d.setWeights, targetSets, d.weight),
+    })
+  }
+
+  const applyDraftRamp = (d: DraftExercise, stepDelta: number) => {
+    const targetSets = Math.min(12, Math.max(2, normalizeOptionalInt(d.sets) ?? 3))
+    const base = normalizeOptionalNumber(d.setWeights[0] ?? d.weight) ?? normalizeOptionalNumber(d.weight)
+    const ramped = buildRampSetWeights(base, targetSets, stepDelta)
+    updateDraftExercise(d.id, {
+      sets: normalizeOptionalInt(d.sets) ? d.sets : String(targetSets),
+      varySetWeights: true,
+      setWeights: ramped.map(String),
+      weight: String(Math.max(...ramped)),
+    })
+  }
+
+  const updateDraftSetWeight = (d: DraftExercise, setIdx: number, val: string) => {
+    const targetSets = Math.min(12, Math.max(1, normalizeOptionalInt(d.sets) ?? Math.max(d.setWeights.length, 3)))
+    const nextArr = resizeDraftSetWeights(d.setWeights, targetSets, d.weight)
+    nextArr[setIdx] = val
+    const parsedNums = nextArr.map(normalizeOptionalNumber).filter((n): n is number => n !== undefined)
+    updateDraftExercise(d.id, {
+      setWeights: nextArr,
+      weight: parsedNums.length ? String(Math.max(...parsedNums)) : d.weight,
+    })
   }
 
   const routineEl = getPeriodicElement(isEditing ? draftRoutineName.trim() || completion.routineName : completion.routineName)
@@ -117,11 +206,9 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
       if (p?.muscles) {
         for (const m of p.muscles) muscles.add(m)
       }
-      const s = typeof ex.sets === 'number' && Number.isFinite(ex.sets) ? ex.sets : 0
-      const r = typeof ex.reps === 'number' && Number.isFinite(ex.reps) ? ex.reps : 0
-      const w = typeof ex.weight === 'number' && Number.isFinite(ex.weight) ? ex.weight : 0
+      const s = getExerciseSetCount(ex, 0)
       totalSets += s
-      totalVol += s * r * w
+      totalVol += calcExerciseTotalVolume(ex)
     }
     return {
       muscles: Array.from(muscles),
@@ -171,13 +258,22 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
                       const d = draftExercises.find((e) => e.id === ex.id)
                       if (!d) return ex
                       const trimmedName = d.name.trim()
+                      const sets = normalizeOptionalInt(d.sets)
+                      const baseWeight = normalizeOptionalNumber(d.weight)
+                      const normalizedWeights = d.varySetWeights
+                        ? normalizeSetWeightsForStorage(
+                            d.setWeights.slice(0, sets ?? d.setWeights.length).map(normalizeOptionalNumber),
+                            baseWeight
+                          )
+                        : { weight: baseWeight, setWeights: undefined }
                       return {
                         ...ex,
                         name: trimmedName,
                         imageUrls: normalizeImageUrls(d.imageUrl),
-                        sets: normalizeOptionalInt(d.sets),
+                        sets,
                         reps: normalizeOptionalInt(d.reps),
-                        weight: normalizeOptionalNumber(d.weight),
+                        weight: normalizedWeights.weight,
+                        setWeights: normalizedWeights.setWeights,
                         timeSeconds: normalizeOptionalDurationSeconds(d.timeMins, d.timeSecs),
                       }
                     })
@@ -206,18 +302,7 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
                   onClick={() => {
                     setIsEditing(false)
                     setDraftRoutineName(completion.routineName)
-                    setDraftExercises(
-                      exercises.map((ex) => ({
-                        id: ex.id,
-                        name: ex.name,
-                        imageUrl: ex.imageUrls?.[0] ?? '',
-                        sets: typeof ex.sets === 'number' ? String(ex.sets) : '',
-                        reps: typeof ex.reps === 'number' ? String(ex.reps) : '',
-                        weight: typeof ex.weight === 'number' ? String(ex.weight) : '',
-                        timeMins: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds / 60)) : '',
-                        timeSecs: typeof ex.timeSeconds === 'number' ? String(Math.floor(ex.timeSeconds % 60)) : '',
-                      }))
-                    )
+                    setDraftExercises(toDraftExercises(exercises))
                     setImagePreviewFailedById({})
                     setError(null)
                   }}
@@ -306,25 +391,30 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
         {exercises.length ? (
           <div className="exerciseRunList" style={{ marginTop: 16 }}>
             {exercises.map((ex, idx) => {
+              const draft = draftExercises.find((d) => d.id === ex.id)
               const exName = isEditing
-                ? (draftExercises.find((d) => d.id === ex.id)?.name ?? '').trim() || ex.name
+                ? (draft?.name ?? '').trim() || ex.name
                 : ex.name
               const el = getPeriodicElement(exName)
               const matchedPreset = presetByName.get(exName.trim().toLowerCase())
-              const exVol =
-                typeof ex.sets === 'number' && typeof ex.reps === 'number' && typeof ex.weight === 'number'
-                  ? Math.round(ex.sets * ex.reps * ex.weight)
-                  : 0
+              const exVol = Math.round(calcExerciseTotalVolume(ex))
+              const peakWeight = getExerciseMaxWeight(ex)
               const ex1RM =
-                typeof ex.weight === 'number' && ex.weight > 0
+                typeof peakWeight === 'number' && peakWeight > 0
                   ? typeof ex.reps === 'number' && ex.reps > 1
-                    ? Math.round(ex.weight * (1 + Math.min(20, ex.reps) / 30))
-                    : Math.round(ex.weight)
+                    ? Math.round(peakWeight * (1 + Math.min(20, ex.reps) / 30))
+                    : Math.round(peakWeight)
                   : 0
               const volSharePct =
                 summaryStats.totalVol > 0 && exVol > 0
                   ? Math.min(100, Math.round((exVol / summaryStats.totalVol) * 100))
                   : 0
+              const varyingWeights = hasVaryingSetWeights(ex)
+              const weightSummary = getExerciseWeightSummary(ex)
+              const effectiveSetWeights = varyingWeights ? getEffectiveSetWeights(ex) : []
+              const draftSetSlots = draft
+                ? Math.min(12, Math.max(1, normalizeOptionalInt(draft.sets) ?? Math.max(draft.setWeights.length, 3)))
+                : 3
 
               return (
                 <div
@@ -474,16 +564,84 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
                           />
                         </label>
                         <label className="metaField">
-                          <div className="metaLabel">Weight</div>
+                          <div className="metaLabel">{draft?.varySetWeights ? 'Peak / Base' : 'Weight'}</div>
                           <input
                             className="input metaInput"
                             inputMode="decimal"
-                            value={draftExercises.find((d) => d.id === ex.id)?.weight ?? ''}
-                            onChange={(ev) => updateDraftExercise(ex.id, { weight: ev.target.value })}
+                            value={draft?.weight ?? ''}
+                            onChange={(ev) => {
+                              const nextW = ev.target.value
+                              if (draft?.varySetWeights) {
+                                updateDraftExercise(ex.id, {
+                                  weight: nextW,
+                                  setWeights: Array.from({ length: draftSetSlots }, () => nextW),
+                                })
+                              } else {
+                                updateDraftExercise(ex.id, { weight: nextW })
+                              }
+                            }}
                             placeholder="(optional)"
                           />
                         </label>
                       </div>
+
+                      {draft ? (
+                        <div className="createSchemeBar" aria-label="Per-set weight options">
+                          <button
+                            type="button"
+                            className={`createSchemeChip perSetToggleChip ${draft.varySetWeights ? 'is-active' : ''}`}
+                            aria-pressed={draft.varySetWeights}
+                            onClick={() => toggleDraftVarySetWeights(draft)}
+                          >
+                            ⚖️ {draft.varySetWeights ? 'Per-set weights: On' : 'Vary weight per set'}
+                          </button>
+                          {draft.varySetWeights ? (
+                            <>
+                              <button
+                                type="button"
+                                className="createSchemeChip"
+                                onClick={() => applyDraftRamp(draft, 5)}
+                              >
+                                +5/set
+                              </button>
+                              <button
+                                type="button"
+                                className="createSchemeChip"
+                                onClick={() => applyDraftRamp(draft, 10)}
+                              >
+                                +10/set
+                              </button>
+                              <button
+                                type="button"
+                                className="createSchemeChip"
+                                onClick={() => applyDraftRamp(draft, -10)}
+                              >
+                                −10 drop
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {draft?.varySetWeights ? (
+                        <div className="perSetWeightsBox" role="group" aria-label={`Weight per set for ${exName}`}>
+                          <div className="perSetWeightsGrid">
+                            {Array.from({ length: draftSetSlots }, (_, sIdx) => (
+                              <label key={sIdx} className="perSetWeightField">
+                                <span className="perSetWeightLabel">Set {sIdx + 1}</span>
+                                <input
+                                  className="input perSetWeightInput"
+                                  inputMode="decimal"
+                                  value={draft.setWeights[sIdx] ?? draft.weight}
+                                  onChange={(ev) => updateDraftSetWeight(draft, sIdx, ev.target.value)}
+                                  placeholder={draft.weight || 'lbs'}
+                                  aria-label={`Set ${sIdx + 1} weight in pounds`}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
 
                       <div className="exerciseTimeRow" aria-label="Time">
                         <label className="metaField">
@@ -523,7 +681,7 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
                       <div className="runMetaField completionMetricBox">
                         <span className="runMetaLabel">Weight</span>
                         <span className="runMetaValue">
-                          {typeof ex.weight === 'number' ? `${ex.weight} lbs` : '—'}
+                          {weightSummary ?? '—'}
                         </span>
                       </div>
                       {typeof ex.timeSeconds === 'number' && ex.timeSeconds > 0 ? (
@@ -532,6 +690,17 @@ export const CompletionDetailView = ({ completion, onBack, onDelete, onUpdate }:
                           <span className="runMetaValue">{formatDuration(ex.timeSeconds)}</span>
                         </div>
                       ) : null}
+                    </div>
+                  ) : null}
+
+                  {!isEditing && varyingWeights && effectiveSetWeights.length > 0 ? (
+                    <div className="completionSetWeightsStrip" aria-label="Weight breakdown per set">
+                      <span className="completionSetWeightsLabel">Per set:</span>
+                      {effectiveSetWeights.map((w, sIdx) => (
+                        <span key={sIdx} className="completionSetWeightPill">
+                          <strong>S{sIdx + 1}</strong> {typeof w === 'number' ? `${w} lbs` : '—'}
+                        </span>
+                      ))}
                     </div>
                   ) : null}
 

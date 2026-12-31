@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from 'react'
 import type { RoutineCompletion } from '../completions/types'
+import { calcExerciseTotalVolume, getExerciseSetCount } from '../routines/setWeights'
 
 const formatNumber = (num: number) => {
   if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
@@ -50,12 +51,11 @@ export const HomeStats = ({ completions }: { completions: RoutineCompletion[] })
     completions.forEach(c => {
         if (c.exercises) {
             c.exercises.forEach(e => {
-                const sets = e.sets || 1
+                const sets = getExerciseSetCount(e, 1)
                 totalSets += sets
                 const reps = e.reps || 0
-                const weight = e.weight || 0
                 totalReps += sets * reps
-                totalVolume += sets * reps * weight
+                totalVolume += calcExerciseTotalVolume({ ...e, sets })
             })
         }
     })

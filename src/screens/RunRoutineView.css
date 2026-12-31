@@ -2774,7 +2774,7 @@ dialog.ses-abortModal {
     flex-wrap: nowrap;
     flex-shrink: 0;
   }
-  .ses-setTracker--inline .ses-setPill small {
+  .ses-setTracker--inline .ses-setPill small:not(.ses-setPillWeight) {
     display: none;
   }
 
@@ -2805,5 +2805,235 @@ dialog.ses-abortModal {
   }
   .ses-metricVol {
     display: none;
+  }
+}
+
+/* ── Per-Set Weights Panel (RunRoutineView) ─────────────────────────────── */
+
+.ses-perSetToggleRow {
+  display: flex;
+  align-items: center;
+}
+
+.ses-perSetToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--surface-sunken);
+  border: 1px dashed var(--border-2);
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.ses-perSetToggleBtn:hover {
+  color: var(--ses-a);
+  border-color: var(--ses-a);
+  background: color-mix(in srgb, var(--ses-a) 8%, var(--surface-2));
+}
+
+.ses-setWeightsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--surface-sunken);
+  border: 1px solid color-mix(in srgb, var(--c, var(--ses-a)) 30%, var(--border-2));
+}
+
+.ses-setWeightsHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ses-setWeightsTitle {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ses-setWeightsPresets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ses-setRampBtn {
+  min-height: 28px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.ses-setRampBtn:hover {
+  color: var(--on-accent);
+  background: var(--c, var(--ses-a));
+  border-color: var(--c, var(--ses-a));
+}
+
+.ses-setRampBtnMuted {
+  color: var(--muted);
+}
+
+.ses-setWeightsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+}
+
+.ses-setWeightCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ses-setWeightCard.is-next {
+  border-color: color-mix(in srgb, var(--c, var(--ses-a)) 65%, var(--border-2));
+  background: color-mix(in srgb, var(--c, var(--ses-a)) 8%, var(--surface-2));
+}
+
+.ses-setWeightCard.is-done {
+  opacity: 0.78;
+}
+
+.ses-setWeightCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ses-setWeightNum {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ses-setWeightBadge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.ses-setWeightBadge.is-next {
+  color: var(--c, var(--ses-a));
+  background: color-mix(in srgb, var(--c, var(--ses-a)) 16%, transparent);
+}
+
+.ses-setWeightBadge.is-done {
+  color: var(--ses-a);
+  background: color-mix(in srgb, var(--ses-a) 16%, transparent);
+}
+
+.ses-setWeightCtrl {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 4px;
+}
+
+.ses-setWeightStepBtn {
+  height: 32px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-2);
+  display: grid;
+  place-items: center;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.ses-setWeightStepBtn:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--c, var(--ses-a));
+  border-color: var(--c, var(--ses-a));
+}
+
+.ses-setWeightStepBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ses-setWeightInput {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+  font-size: max(0.95rem, 15px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.ses-setWeightInput:focus-visible {
+  outline: 2px solid var(--c, var(--ses-a));
+  outline-offset: 1px;
+}
+
+.ses-plateSetTabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.ses-plateSetTab {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-2);
+}
+
+.ses-plateSetTab.is-active {
+  color: var(--on-accent);
+  background: var(--ses-a);
+  border-color: var(--ses-a);
+}
+
+@media (pointer: coarse) {
+  .ses-perSetToggleBtn,
+  .ses-setRampBtn {
+    min-height: 38px;
+  }
+  .ses-setWeightStepBtn,
+  .ses-setWeightInput {
+    height: 38px;
   }
 }

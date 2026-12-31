@@ -6,6 +6,7 @@ import { RecentActivity } from '../components/RecentActivity'
 import { getPeriodicElement } from '../app/periodicTable'
 import { findExercisePreset, type MuscleGroup } from '../exercises/presets'
 import { WORKOUT_TEMPLATES, type WorkoutTemplate } from '../routines/templates'
+import { calcExerciseTotalVolume, getExerciseWeightSummary } from '../routines/setWeights'
 
 type HomeViewProps = {
   routines: Routine[]
@@ -25,19 +26,8 @@ type HomeViewProps = {
 
 const numberFormatter = new Intl.NumberFormat()
 
-const calcExerciseVolume = (ex: Exercise): number => {
-  const sets = typeof ex.sets === 'number' && Number.isFinite(ex.sets) ? ex.sets : 0
-  const reps = typeof ex.reps === 'number' && Number.isFinite(ex.reps) ? ex.reps : 0
-  const weight = typeof ex.weight === 'number' && Number.isFinite(ex.weight) ? ex.weight : 0
-  const partner =
-    typeof ex.supersetWith?.weight === 'number' && Number.isFinite(ex.supersetWith.weight)
-      ? ex.supersetWith.weight
-      : 0
-  return sets * reps * (weight + partner)
-}
-
 const calcRoutineVolume = (exercises: Exercise[]): number =>
-  exercises.reduce((acc, ex) => acc + calcExerciseVolume(ex), 0)
+  exercises.reduce((acc, ex) => acc + calcExerciseTotalVolume(ex), 0)
 
 const getRoutineMuscles = (exercises: Exercise[]): MuscleGroup[] => {
   const seen = new Set<MuscleGroup>()
@@ -350,6 +340,7 @@ export const HomeView = ({
                           {r.exercises.slice(0, 4).map((ex) => {
                             const exEl = getPeriodicElement(ex.name)
                             const hasSetsReps = typeof ex.sets === 'number' && typeof ex.reps === 'number'
+                            const weightSummary = getExerciseWeightSummary(ex)
                             return (
                               <div
                                 key={ex.id}
@@ -362,8 +353,8 @@ export const HomeView = ({
                                   <span className="homeExerciseChipMeta">
                                     {ex.sets}×{ex.reps}
                                   </span>
-                                ) : typeof ex.weight === 'number' ? (
-                                  <span className="homeExerciseChipMeta">{ex.weight} lbs</span>
+                                ) : weightSummary ? (
+                                  <span className="homeExerciseChipMeta">{weightSummary}</span>
                                 ) : null}
                               </div>
                             )

@@ -6,6 +6,7 @@ import { ProgressCharts } from '../components/ProgressCharts'
 import { RecentActivity } from '../components/RecentActivity'
 import { getPeriodicElement } from '../app/periodicTable'
 import { findExercisePreset, type MuscleGroup } from '../exercises/presets'
+import { calcExerciseTotalVolume, getExerciseMaxWeight, getExerciseSetCount } from '../routines/setWeights'
 
 type StatsViewProps = {
   completions: RoutineCompletion[]
@@ -144,10 +145,10 @@ export const StatsView = ({ completions, onBack, onViewCompletion }: StatsViewPr
         weeklyCount += 1
       }
       for (const ex of c.exercises ?? []) {
-        const sets = typeof ex.sets === 'number' && Number.isFinite(ex.sets) ? ex.sets : 1
+        const sets = getExerciseSetCount(ex, 1)
         const reps = typeof ex.reps === 'number' && Number.isFinite(ex.reps) ? ex.reps : 0
-        const weight = typeof ex.weight === 'number' && Number.isFinite(ex.weight) ? ex.weight : 0
-        const vol = sets * reps * weight
+        const weight = getExerciseMaxWeight(ex) ?? 0
+        const vol = calcExerciseTotalVolume({ ...ex, sets })
         const est1RM =
           weight > 0
             ? reps > 1
@@ -202,12 +203,10 @@ export const StatsView = ({ completions, onBack, onViewCompletion }: StatsViewPr
       const d = new Date(c.completedAt)
       const key = d.toISOString().split('T')[0]!
       const prev = dayBuckets.get(key) ?? { sessions: 0, volume: 0 }
-      const cVol = (c.exercises ?? []).reduce((acc, ex) => {
-        const s = typeof ex.sets === 'number' ? ex.sets : 1
-        const r = typeof ex.reps === 'number' ? ex.reps : 0
-        const w = typeof ex.weight === 'number' ? ex.weight : 0
-        return acc + s * r * w
-      }, 0)
+      const cVol = (c.exercises ?? []).reduce(
+        (acc, ex) => acc + calcExerciseTotalVolume({ ...ex, sets: getExerciseSetCount(ex, 1) }),
+        0
+      )
       dayBuckets.set(key, { sessions: prev.sessions + 1, volume: prev.volume + cVol })
     }
 

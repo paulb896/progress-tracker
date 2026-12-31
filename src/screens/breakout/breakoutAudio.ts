@@ -303,6 +303,102 @@ class StadiumAudioEngine {
     osc.stop(now + 0.36)
   }
 
+  /** Bullseye Bonus Ring chime + crowd roar */
+  playBullseye() {
+    const ctx = this.ready()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const notes = [587.33, 739.99, 880.0, 1174.66]
+    notes.forEach((f, idx) => {
+      const o = ctx.createOscillator()
+      const g = ctx.createGain()
+      o.type = 'sine'
+      const t0 = now + idx * 0.03
+      o.frequency.setValueAtTime(f, t0)
+      o.frequency.exponentialRampToValueAtTime(f * 1.12, t0 + 0.24)
+      g.gain.setValueAtTime(0.055, t0)
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26)
+      o.connect(g)
+      g.connect(ctx.destination)
+      o.start(t0)
+      o.stop(t0 + 0.28)
+    })
+    this.playCrowdSwell(ctx, now, 0.35)
+  }
+
+  /** Stadium Fever Overdrive ignition horn + crowd eruption */
+  playFeverIgnite() {
+    const ctx = this.ready()
+    if (!ctx) return
+    const now = ctx.currentTime
+    // Twin stadium brass horn fifth
+    ;[220, 329.63, 440].forEach((f) => {
+      const o = ctx.createOscillator()
+      const flt = ctx.createBiquadFilter()
+      const g = ctx.createGain()
+      o.type = 'sawtooth'
+      flt.type = 'lowpass'
+      flt.frequency.setValueAtTime(480, now)
+      flt.frequency.exponentialRampToValueAtTime(2200, now + 0.28)
+      o.frequency.setValueAtTime(f * 0.92, now)
+      o.frequency.exponentialRampToValueAtTime(f, now + 0.14)
+      g.gain.setValueAtTime(0.001, now)
+      g.gain.linearRampToValueAtTime(0.042, now + 0.03)
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45)
+      o.connect(flt)
+      flt.connect(g)
+      g.connect(ctx.destination)
+      o.start(now)
+      o.stop(now + 0.48)
+    })
+    this.playCrowdSwell(ctx, now, 0.42)
+  }
+
+  /** Quick-Dash lateral striker slide whoosh */
+  playDashSlide() {
+    const ctx = this.ready()
+    if (!ctx) return
+    this.ensureNoiseBuffer()
+    if (!this.noiseBuffer) return
+    const now = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(650, now)
+    bp.frequency.exponentialRampToValueAtTime(1950, now + 0.11)
+    bp.Q.setValueAtTime(1.6, now)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.075, now)
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12)
+    src.connect(bp)
+    bp.connect(g)
+    g.connect(ctx.destination)
+    src.start(now)
+    src.stop(now + 0.13)
+  }
+
+  private playCrowdSwell(ctx: AudioContext, now: number, dur = 0.38) {
+    this.ensureNoiseBuffer()
+    if (!this.noiseBuffer) return
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(920, now)
+    bp.frequency.exponentialRampToValueAtTime(1450, now + dur * 0.6)
+    bp.Q.setValueAtTime(0.85, now)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.001, now)
+    g.gain.linearRampToValueAtTime(0.065, now + 0.08)
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur)
+    src.connect(bp)
+    bp.connect(g)
+    g.connect(ctx.destination)
+    src.start(now)
+    src.stop(now + dur + 0.02)
+  }
+
   playPurchase() {
     const ctx = this.ready()
     if (!ctx) return

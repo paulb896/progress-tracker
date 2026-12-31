@@ -132,7 +132,7 @@
   box-shadow: 0 22px 54px rgba(2, 6, 23, 0.55), 0 0 42px rgba(251, 113, 133, 0.52);
 }
 
-/* Immersive Fullscreen (Native + CSS 100dvh fallback) */
+/* Immersive Fullscreen (Native + CSS 100dvh fallback) — Vibrant Sport-Lit Stadium Backdrop! */
 .breakoutStageColumn.is-fullscreen,
 .breakoutStageColumn:fullscreen,
 .breakoutStageColumn:-webkit-full-screen {
@@ -147,7 +147,12 @@
   border: none;
   margin: 0;
   box-shadow: none;
-  background: #040712;
+  background: linear-gradient(180deg, var(--sport-sky, #0b2545) 0%, #091730 45%, #050b18 100%);
+}
+
+.breakoutStageColumn.is-fever {
+  border-color: rgba(251, 191, 36, 0.9);
+  box-shadow: 0 22px 54px rgba(2, 6, 23, 0.55), 0 0 42px rgba(251, 191, 36, 0.44);
 }
 
 .breakoutStageColumn.is-fullscreen .breakoutCanvasFrame,
@@ -178,13 +183,28 @@
 
 .breakoutCanvasFrame {
   position: relative;
-  background: #040712;
+  background: radial-gradient(ellipse at 50% 0%, var(--sport-horizon, #115e59) 0%, var(--sport-sky, #0b2545) 48%, #060f22 100%);
   min-height: 480px;
   height: clamp(460px, 62dvh, 650px);
   overflow: hidden;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Subtle vibrant sport-tinted zenith wash at very top edge (seamless, never washed-out or dull!) */
+.breakoutCanvasFrame::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 92px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sport-primary, #10b981) 18%, transparent) 0%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 8;
 }
 
 .breakoutCanvasFrame canvas {
@@ -266,8 +286,33 @@
   right: 12px;
   z-index: 15;
   display: flex;
+  align-items: stretch;
   gap: 7px;
   pointer-events: none;
+}
+
+.breakoutPauseBtn {
+  pointer-events: auto;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: rgba(6, 14, 34, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #e0f2fe;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.breakoutPauseBtn:hover {
+  border-color: #22d3ee;
+  background: rgba(12, 26, 56, 0.94);
 }
 
 .breakoutStatBox {
@@ -617,21 +662,110 @@
   margin-top: 2px;
 }
 
-/* Flush Arcade Control Dock Beneath 3D Arena (Thumb Slider + Smash Button!) */
+/* Flush Arcade Control Dock Beneath 3D Arena (Thumb Slider + Fever + Smash!) */
 .breakoutControlDock {
   display: flex;
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
-  background: linear-gradient(180deg, rgba(6, 11, 26, 0.98) 0%, rgba(3, 6, 18, 0.99) 100%);
-  border-top: 1px solid rgba(56, 189, 248, 0.22);
+  background: linear-gradient(180deg, rgba(8, 16, 36, 0.98) 0%, rgba(4, 8, 22, 0.99) 100%);
+  border-top: 1px solid color-mix(in srgb, var(--sport-primary, #10b981) 36%, rgba(56, 189, 248, 0.2));
 }
 
 .breakoutDockRow {
   display: grid;
-  grid-template-columns: 1.65fr 1fr;
-  gap: 9px;
+  grid-template-columns: 1.5fr 0.72fr 0.95fr;
+  gap: 8px;
   align-items: stretch;
+}
+
+.breakoutFeverBtn {
+  position: relative;
+  overflow: hidden;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.88);
+  color: #cbd5e1;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  touch-action: manipulation;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease;
+}
+
+.breakoutFeverBtn small {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+.breakoutFeverBtn.is-ready {
+  border-color: #fde047;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(16, 185, 129, 0.28));
+  color: #fef08a;
+  box-shadow: 0 0 20px rgba(251, 191, 36, 0.42);
+}
+
+.breakoutFeverBtn.is-active {
+  border-color: #34d399;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.35), rgba(251, 191, 36, 0.28));
+  color: #6ee7b7;
+}
+
+.breakoutFeverBar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #22d3ee, #34d399, #fbbf24);
+  pointer-events: none;
+  transition: width 0.14s linear;
+}
+
+/* Stage Select Strip inside Start Menu */
+.breakoutStageSelectRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.breakoutStageStepBtn {
+  min-width: 30px;
+  min-height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.breakoutStageStepBtn:hover {
+  border-color: #22d3ee;
+  color: #22d3ee;
+}
+
+.breakoutStageSelectInfo {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+  text-align: center;
 }
 
 .breakoutThumbTrack {
@@ -968,5 +1102,15 @@
 
   .breakoutScoreNum {
     font-size: 18px;
+  }
+
+  .breakoutDockRow {
+    grid-template-columns: 1.35fr 0.72fr 0.95fr;
+    gap: 6px;
+  }
+
+  .breakoutThumbTrackLabel {
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
   }
 }

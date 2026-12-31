@@ -81,6 +81,16 @@ export interface LaserBolt {
   active: boolean
 }
 
+export interface BonusRing {
+  active: boolean
+  x: number
+  z: number
+  vx: number
+  radius: number
+  ttl: number
+  cooldown: number
+}
+
 export type BreakoutEventType =
   | 'paddle-hit'
   | 'power-smash'
@@ -92,6 +102,9 @@ export type BreakoutEventType =
   | 'powerup-catch'
   | 'laser-fire'
   | 'shield-save'
+  | 'bullseye'
+  | 'fever-ignite'
+  | 'dash-slide'
   | 'life-lost'
   | 'stage-clear'
   | 'game-over'
@@ -110,6 +123,8 @@ export interface BreakoutInput {
   targetPaddleX: number | null // normalized/world X from pointer or slider
   moveDir: number // -1, 0, +1 keyboard
   smashQueued: boolean
+  feverQueued: boolean
+  dashQueued: boolean
 }
 
 export interface BreakoutState {
@@ -125,8 +140,11 @@ export interface BreakoutState {
   bricksRemaining: number
   powerupsCaught: number
   powerSmashes: number
+  bullseyesHit: number
   elapsedTime: number
   stageBannerTimer: number
+  slowMoTimer: number
+  pendingStageAdvance: boolean
   gameOver: boolean
 
   paddleX: number
@@ -135,9 +153,13 @@ export interface BreakoutState {
   paddleLungeZ: number // negative when lunging forward
   smashActiveTimer: number
   smashCooldown: number
+  dashCooldown: number
+  dashFlashTimer: number
   paddleHitFlash: number
 
-  // Active timed powerups
+  // Stadium Fever Overdrive + Active timed powerups
+  feverCharge: number // 0..100
+  feverTimer: number
   fireballTimer: number
   wideTimer: number
   catchTimer: number
@@ -145,7 +167,9 @@ export interface BreakoutState {
   laserFireCooldown: number
   shieldActive: boolean
   damageFlashTimer: number
+  crowdFlashTimer: number
 
+  bonusRing: BonusRing
   bricks: BreakoutBrick[]
   bumpers: MovingBumper[]
   balls: BreakoutBall[]
@@ -230,7 +254,35 @@ const STAGE_TEMPLATES: StageTemplate[] = [
       { z: -0.35, speed: -2.9, halfW: 0.78 },
     ],
   },
+  {
+    name: 'Penalty Shootout',
+    rows: [
+      '.BBBBBBB.',
+      '.BGGGGGB.',
+      '.BG2E2GB.',
+      '.B1AAA1B.',
+      '33.4E4.33',
+    ],
+    movingBumpers: [{ z: 0.65, speed: 4.1, halfW: 1.05 }],
+  },
+  {
+    name: 'Championship Ring',
+    rows: [
+      '..AGAGA..',
+      '.E12G21E.',
+      'A23...32A',
+      'G3..E..3G',
+      'A23...32A',
+      '.E12221E.',
+    ],
+    movingBumpers: [
+      { z: 1.15, speed: 3.6, halfW: 0.85 },
+      { z: -0.25, speed: -3.2, halfW: 0.85 },
+    ],
+  },
 ]
+
+export const STAGE_NAMES = STAGE_TEMPLATES.map((t) => t.name)
 
 const POWERUP_POOL: BreakoutPowerupKind[] = [
   'multiball',
@@ -375,8 +427,11 @@ export function createInitialBreakoutState(loadout: BreakoutRunLoadout, stageNum
     bricksRemaining: built.breakableCount,
     powerupsCaught: 0,
     powerSmashes: 0,
+    bullseyesHit: 0,
     elapsedTime: 0,
     stageBannerTimer: 1.6,
+    slowMoTimer: 0,
+    pendingStageAdvance: false,
     gameOver: false,
 
     paddleX: 0,
@@ -385,8 +440,12 @@ export function createInitialBreakoutState(loadout: BreakoutRunLoadout, stageNum
     paddleLungeZ: 0,
     smashActiveTimer: 0,
     smashCooldown: 0,
+    dashCooldown: 0,
+    dashFlashTimer: 0,
     paddleHitFlash: 0,
 
+    feverCharge: 0,
+    feverTimer: 0,
     fireballTimer: 0,
     wideTimer: 0,
     catchTimer: 0,
@@ -394,7 +453,17 @@ export function createInitialBreakoutState(loadout: BreakoutRunLoadout, stageNum
     laserFireCooldown: 0,
     shieldActive: false,
     damageFlashTimer: 0,
+    crowdFlashTimer: 0,
 
+    bonusRing: {
+      active: false,
+      x: -4.2,
+      z: 1.7,
+      vx: 2.6,
+      radius: 0.78,
+      ttl: 0,
+      cooldown: 7.5,
+    },
     bricks: built.bricks,
     bumpers: built.bumpers,
     balls: [createServeBall(1, 0)],
@@ -483,7 +552,16 @@ function damageBrick(
 
   const basePts = brick.kind === 'gold' ? 220 : brick.kind === 'armor' ? 130 : brick.kind === 'explosive' ? 160 : 80
   const comboBoost = 1 + Math.min(2.5, (state.combo - 1) * 0.14)
-  state.score += Math.round(basePts * comboBoost * state.loadout.difficulty.scoreMult)
+  const feverMult = state.feverTimer > 0 ? 2.0 : 1.0
+  state.score += Math.round(basePts * comboBoost * feverMult * state.loadout.difficulty.scoreMult)
+
+  if (state.feverTimer <= 0) {
+    const fGain = brick.kind === 'gold' ? 11 : brick.kind === 'explosive' ? 9 : 5.5
+    state.feverCharge = Math.min(100, state.feverCharge + fGain)
+  }
+  if (brick.kind === 'gold' || brick.kind === 'explosive' || state.combo >= 6) {
+    state.crowdFlashTimer = Math.max(state.crowdFlashTimer, 0.75)
+  }
 
   const isGold = brick.kind === 'gold'
   const breakColor =
@@ -606,6 +684,12 @@ function getTargetBallSpeed(state: BreakoutState): number {
   return Math.min(d.maxBallSpeed, d.baseBallSpeed + stageRamp + timeRamp)
 }
 
+export function computeServeAimAngle(state: BreakoutState, ball: BreakoutBall): number {
+  const normOff = Math.max(-0.85, Math.min(0.85, ball.stuckOffsetX / Math.max(0.6, state.paddleHalfW)))
+  const baseTilt = state.paddleX * -0.055
+  return -Math.PI / 2 + normOff * 0.66 + baseTilt
+}
+
 function launchStuckBalls(state: BreakoutState, powerSmash: boolean, events: BreakoutEvent[]) {
   const baseSpd = getTargetBallSpeed(state) * (powerSmash ? 1.18 : 1.0)
   let launchedAny = false
@@ -613,9 +697,8 @@ function launchStuckBalls(state: BreakoutState, powerSmash: boolean, events: Bre
     if (!b.stuckToPaddle) continue
     launchedAny = true
     b.stuckToPaddle = false
-    const normOff = Math.max(-0.85, Math.min(0.85, b.stuckOffsetX / Math.max(0.6, state.paddleHalfW)))
-    const angle = -Math.PI / 2 + normOff * 0.68 + (Math.random() - 0.5) * 0.08
-    b.vx = Math.cos(angle) * baseSpd + state.paddleVelX * 0.18
+    const angle = computeServeAimAngle(state, b)
+    b.vx = Math.cos(angle) * baseSpd + state.paddleVelX * 0.14
     b.vz = Math.sin(angle) * baseSpd
     // Normalize cleanly
     const cur = Math.hypot(b.vx, b.vz) || 1
@@ -639,14 +722,29 @@ function launchStuckBalls(state: BreakoutState, powerSmash: boolean, events: Bre
 export function stepBreakoutPhysics(
   state: BreakoutState,
   input: BreakoutInput,
-  dt: number,
+  rawDt: number,
   events: BreakoutEvent[]
 ) {
   if (state.gameOver) return
+
+  // Clutch Last-Brick Slow-Mo countdown before advancing stage!
+  if (state.pendingStageAdvance) {
+    state.slowMoTimer = Math.max(0, state.slowMoTimer - rawDt)
+    if (state.slowMoTimer <= 0) {
+      state.pendingStageAdvance = false
+      advanceToNextStage(state, events)
+      return
+    }
+  }
+  const dt = state.slowMoTimer > 0 ? rawDt * 0.34 : rawDt
+
   state.elapsedTime += dt
-  state.stageBannerTimer = Math.max(0, state.stageBannerTimer - dt)
-  state.damageFlashTimer = Math.max(0, state.damageFlashTimer - dt)
-  state.paddleHitFlash = Math.max(0, state.paddleHitFlash - dt * 4.5)
+  state.stageBannerTimer = Math.max(0, state.stageBannerTimer - rawDt)
+  state.damageFlashTimer = Math.max(0, state.damageFlashTimer - rawDt)
+  state.crowdFlashTimer = Math.max(0, state.crowdFlashTimer - rawDt)
+  state.dashCooldown = Math.max(0, state.dashCooldown - rawDt)
+  state.dashFlashTimer = Math.max(0, state.dashFlashTimer - rawDt)
+  state.paddleHitFlash = Math.max(0, state.paddleHitFlash - rawDt * 4.5)
 
   // Decay brick & bumper hit flashes
   for (let i = 0; i < state.bricks.length; i++) {
@@ -667,29 +765,97 @@ export function stepBreakoutPhysics(
     }
   }
 
-  // Timed powerups countdown
+  // Timed powerups & Stadium Fever countdown
+  state.feverTimer = Math.max(0, state.feverTimer - dt)
   state.fireballTimer = Math.max(0, state.fireballTimer - dt)
   state.wideTimer = Math.max(0, state.wideTimer - dt)
   state.catchTimer = Math.max(0, state.catchTimer - dt)
   state.laserTimer = Math.max(0, state.laserTimer - dt)
 
-  // Smooth paddle half-width transition when Wide Guard activates/expires
-  const targetHalfW = getBasePaddleHalfWidth(state.loadout, state.wideTimer > 0)
+  // Ignite STADIUM FEVER when full & triggered!
+  if (input.feverQueued && state.feverCharge >= 100 && state.feverTimer <= 0) {
+    state.feverCharge = 0
+    state.feverTimer = 8.5
+    state.fireballTimer = Math.max(state.fireballTimer, 5.5)
+    state.wideTimer = Math.max(state.wideTimer, 8.5)
+    state.shieldActive = true
+    state.crowdFlashTimer = 2.4
+    for (const b of state.balls) {
+      b.powerShotTimer = Math.max(b.powerShotTimer, 6.0)
+    }
+    events.push({
+      type: 'fever-ignite',
+      x: state.paddleX,
+      z: ARENA_CONSTANTS.PADDLE_Z,
+      color: '#fbbf24',
+      text: '🔥 STADIUM FEVER! 2× SCORE + BLAZE!',
+    })
+  }
+
+  // Smooth paddle half-width transition when Wide Guard or Fever activates/expires
+  const targetHalfW = getBasePaddleHalfWidth(state.loadout, state.wideTimer > 0 || state.feverTimer > 0)
   state.paddleHalfW += (targetHalfW - state.paddleHalfW) * Math.min(1, dt * 10)
 
-  // Move striker paddle (instant crisp pointer tracking + smooth keyboard drive)
+  // Move striker paddle (instant crisp pointer tracking + smooth keyboard drive + Quick-Dash!)
   const prevPaddleX = state.paddleX
   const maxPaddleX = ARENA_CONSTANTS.HALF_W - state.paddleHalfW - 0.14
-  if (input.targetPaddleX !== null) {
+  if (input.dashQueued && state.dashCooldown <= 0) {
+    // Dash in keyboard direction, or auto-dive toward lowest incoming ball!
+    let dashDir = input.moveDir
+    if (dashDir === 0) {
+      let dangerBall: BreakoutBall | null = null
+      for (const b of state.balls) {
+        if (!b.stuckToPaddle && (!dangerBall || b.z > dangerBall.z)) dangerBall = b
+      }
+      if (dangerBall && Math.abs(dangerBall.x - state.paddleX) > 0.35) {
+        dashDir = Math.sign(dangerBall.x - state.paddleX)
+      }
+    }
+    if (dashDir !== 0) {
+      state.paddleX = Math.max(-maxPaddleX, Math.min(maxPaddleX, state.paddleX + dashDir * 2.85))
+      state.dashCooldown = 0.85
+      state.dashFlashTimer = 0.25
+      events.push({ type: 'dash-slide', x: state.paddleX, z: ARENA_CONSTANTS.PADDLE_Z, color: '#22d3ee' })
+    }
+  } else if (input.targetPaddleX !== null) {
     const clamped = Math.max(-maxPaddleX, Math.min(maxPaddleX, input.targetPaddleX))
     state.paddleX += (clamped - state.paddleX) * Math.min(1, dt * 32)
   } else if (input.moveDir !== 0) {
-    const keySpeed = 14.5
+    const keySpeed = 14.8
     state.paddleX = Math.max(-maxPaddleX, Math.min(maxPaddleX, state.paddleX + input.moveDir * keySpeed * dt))
   } else {
     state.paddleX = Math.max(-maxPaddleX, Math.min(maxPaddleX, state.paddleX))
   }
   state.paddleVelX = (state.paddleX - prevPaddleX) / Math.max(0.001, dt)
+
+  // Moving Golden Bonus Ring target lifecycle (periodic midfield skill shot!)
+  const ring = state.bonusRing
+  const anyBallMoving = state.balls.some((b) => !b.stuckToPaddle)
+  if (ring.active) {
+    ring.x += ring.vx * dt
+    ring.ttl -= dt
+    if (ring.x < -ARENA_CONSTANTS.HALF_W + 1.1) {
+      ring.x = -ARENA_CONSTANTS.HALF_W + 1.1
+      ring.vx = Math.abs(ring.vx)
+    } else if (ring.x > ARENA_CONSTANTS.HALF_W - 1.1) {
+      ring.x = ARENA_CONSTANTS.HALF_W - 1.1
+      ring.vx = -Math.abs(ring.vx)
+    }
+    if (ring.ttl <= 0) {
+      ring.active = false
+      ring.cooldown = 11.5
+    }
+  } else if (anyBallMoving) {
+    ring.cooldown -= dt
+    if (ring.cooldown <= 0) {
+      ring.active = true
+      const fromLeft = Math.random() < 0.5
+      ring.x = fromLeft ? -4.2 : 4.2
+      ring.z = 1.45 + (Math.random() - 0.5) * 1.1
+      ring.vx = (fromLeft ? 1 : -1) * (2.2 + Math.random() * 1.1)
+      ring.ttl = 9.5
+    }
+  }
 
   // Power Smash lunge / Serve launch
   state.smashCooldown = Math.max(0, state.smashCooldown - dt)
@@ -887,7 +1053,9 @@ export function stepBreakoutPhysics(
           if (isSmash) {
             b.powerShotTimer = 1.8 + state.loadout.upgrades.smashCore * 0.35
             state.powerSmashes += 1
-            state.score += Math.round(120 * state.loadout.difficulty.scoreMult)
+            state.crowdFlashTimer = Math.max(state.crowdFlashTimer, 1.1)
+            if (state.feverTimer <= 0) state.feverCharge = Math.min(100, state.feverCharge + 18)
+            state.score += Math.round(120 * (state.feverTimer > 0 ? 2 : 1) * state.loadout.difficulty.scoreMult)
             events.push({
               type: 'power-smash',
               x: b.x,
@@ -904,6 +1072,38 @@ export function stepBreakoutPhysics(
             })
           }
         }
+      }
+    }
+
+    // Golden Bonus Ring Bullseye Skill Shot check!
+    if (ring.active) {
+      const distRing = Math.hypot(b.x - ring.x, b.z - ring.z)
+      if (distRing <= ring.radius + r * 0.7) {
+        ring.active = false
+        ring.cooldown = 13.0
+        state.bullseyesHit += 1
+        state.crowdFlashTimer = Math.max(state.crowdFlashTimer, 1.6)
+        if (state.feverTimer <= 0) state.feverCharge = Math.min(100, state.feverCharge + 35)
+        const bonusPts = Math.round(400 * (state.feverTimer > 0 ? 2 : 1) * state.loadout.difficulty.scoreMult)
+        state.score += bonusPts
+        // Guaranteed powerup drop right out of the Bullseye Ring!
+        const kind = POWERUP_POOL[Math.floor(Math.random() * POWERUP_POOL.length)]
+        state.powerups.push({
+          id: state.nextEntityId++,
+          kind,
+          x: ring.x,
+          z: ring.z,
+          vz: 4.1,
+          rot: 0,
+          active: true,
+        })
+        events.push({
+          type: 'bullseye',
+          x: ring.x,
+          z: ring.z,
+          color: '#fde047',
+          text: `🎯 BULLSEYE! +${bonusPts}`,
+        })
       }
     }
 
@@ -1002,8 +1202,10 @@ export function stepBreakoutPhysics(
     })
   }
 
-  // Stage Clear check!
-  if (state.bricksRemaining <= 0) {
-    advanceToNextStage(state, events)
+  // Stage Clear check -> Clutch Slow-Mo finish before advancing!
+  if (state.bricksRemaining <= 0 && !state.pendingStageAdvance) {
+    state.pendingStageAdvance = true
+    state.slowMoTimer = 0.42
+    state.crowdFlashTimer = 2.0
   }
 }

@@ -16,6 +16,8 @@ export interface SportThemeDef {
   accentColor: string
   trailColor: string
   wallTrimColor: string
+  skyTopColor: string
+  skyHorizonColor: string
   brickColors: [string, string, string, string]
   paddleName: string
   ballName: string
@@ -34,6 +36,8 @@ export const SPORT_THEMES: SportThemeDef[] = [
     accentColor: '#22d3ee',
     trailColor: '#34d399',
     wallTrimColor: '#10b981',
+    skyTopColor: '#0b2545',
+    skyHorizonColor: '#115e59',
     brickColors: ['#ef4444', '#3b82f6', '#f59e0b', '#10b981'],
     paddleName: 'Carbon Keeper Shield',
     ballName: 'Match Soccer Ball',
@@ -50,6 +54,8 @@ export const SPORT_THEMES: SportThemeDef[] = [
     accentColor: '#fb923c',
     trailColor: '#f97316',
     wallTrimColor: '#f97316',
+    skyTopColor: '#1e1b4b',
+    skyHorizonColor: '#7c2d12',
     brickColors: ['#f97316', '#ef4444', '#eab308', '#6366f1'],
     paddleName: 'Pro Acrylic Backboard',
     ballName: 'Leather Basketball',
@@ -66,6 +72,8 @@ export const SPORT_THEMES: SportThemeDef[] = [
     accentColor: '#bef264',
     trailColor: '#bef264',
     wallTrimColor: '#38bdf8',
+    skyTopColor: '#0c234d',
+    skyHorizonColor: '#0369a1',
     brickColors: ['#84cc16', '#0ea5e9', '#f59e0b', '#ec4899'],
     paddleName: 'Graphite Pro Racket',
     ballName: 'Optic Tennis Ball',
@@ -82,6 +90,8 @@ export const SPORT_THEMES: SportThemeDef[] = [
     accentColor: '#38bdf8',
     trailColor: '#38bdf8',
     wallTrimColor: '#e11d48',
+    skyTopColor: '#0c1f3d',
+    skyHorizonColor: '#155e75',
     brickColors: ['#0284c7', '#e11d48', '#8b5cf6', '#14b8a6'],
     paddleName: 'Composite Stick Blade',
     ballName: 'Pro Ice Puck',
@@ -377,12 +387,15 @@ export interface BreakoutStoreState {
   totalPointsEarned: number
   selectedSport: SportThemeId
   selectedDifficulty: BreakoutDifficultyId
+  selectedStartStage: number
   highScoresByDifficulty: Record<BreakoutDifficultyId, number>
   highestStageReached: number
   upgrades: Record<BreakoutUpgradeId, number>
   unlockedFinishes: BallFinishId[]
   equippedFinish: BallFinishId
 }
+
+export const TOTAL_HANDCRAFTED_STAGES = 8
 
 const STORE_KEY = 'progress-tracker:stadium-breaker-store:v1'
 
@@ -392,6 +405,7 @@ export function createDefaultBreakoutStore(): BreakoutStoreState {
     totalPointsEarned: 200,
     selectedSport: 'soccer',
     selectedDifficulty: 'varsity',
+    selectedStartStage: 1,
     highScoresByDifficulty: {
       rookie: 0,
       varsity: 0,
@@ -453,6 +467,13 @@ export function loadBreakoutStore(): BreakoutStoreState {
     const equippedFinish: BallFinishId =
       parsed.equippedFinish && unlocked.has(parsed.equippedFinish) ? parsed.equippedFinish : 'authentic'
 
+    const highestStageReached = Number.isFinite(Number(parsed.highestStageReached))
+      ? Math.max(1, Math.floor(Number(parsed.highestStageReached)))
+      : 1
+    const selectedStartStage = Number.isFinite(Number(parsed.selectedStartStage))
+      ? Math.max(1, Math.min(TOTAL_HANDCRAFTED_STAGES, Math.floor(Number(parsed.selectedStartStage))))
+      : 1
+
     return {
       points: Number.isFinite(Number(parsed.points)) ? Math.max(0, Math.floor(Number(parsed.points))) : def.points,
       totalPointsEarned: Number.isFinite(Number(parsed.totalPointsEarned))
@@ -460,10 +481,9 @@ export function loadBreakoutStore(): BreakoutStoreState {
         : def.totalPointsEarned,
       selectedSport,
       selectedDifficulty,
+      selectedStartStage,
       highScoresByDifficulty,
-      highestStageReached: Number.isFinite(Number(parsed.highestStageReached))
-        ? Math.max(1, Math.floor(Number(parsed.highestStageReached)))
-        : 1,
+      highestStageReached,
       upgrades,
       unlockedFinishes: Array.from(unlocked),
       equippedFinish,

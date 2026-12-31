@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import './BreakoutGameView.css'
-import { ARENA_CONSTANTS } from './breakout/breakoutEngine'
+import { ARENA_CONSTANTS, STAGE_NAMES } from './breakout/breakoutEngine'
 import {
   BreakoutScene,
   type BreakoutControlsRef,
@@ -14,6 +14,7 @@ import {
   BREAKOUT_POWERUPS,
   BREAKOUT_UPGRADES,
   SPORT_THEMES,
+  TOTAL_HANDCRAFTED_STAGES,
   buildBreakoutLoadout,
   getBreakoutDifficulty,
   getSportTheme,
@@ -38,24 +39,28 @@ const POWERUP_KEYS: BreakoutPowerupKind[] = [
   'shield',
 ]
 
-function makeInitialHud(loadout: BreakoutRunLoadout): BreakoutHudSnapshot {
+function makeInitialHud(loadout: BreakoutRunLoadout, stageNum = 1): BreakoutHudSnapshot {
   const lives = loadout.difficulty.startLives + loadout.upgrades.rosterLives
   return {
     score: 0,
-    stage: 1,
-    stageName: 'Kickoff Banner',
+    stage: stageNum,
+    stageName: STAGE_NAMES[(stageNum - 1) % STAGE_NAMES.length] ?? 'Kickoff Banner',
     combo: 0,
     lives,
     maxLives: lives,
     bricksRemaining: 43,
     activeBalls: 1,
+    feverCharge: 0,
+    feverTimer: 0,
     fireballTimer: 0,
     wideTimer: 0,
     catchTimer: 0,
     laserTimer: 0,
     shieldActive: false,
     smashReady: true,
+    dashReady: true,
     hasStuckBall: true,
+    bonusRingActive: false,
     damageFlash: false,
   }
 }
@@ -66,6 +71,7 @@ const BreakoutCanvas = React.memo(
     isPaused,
     isGameOver,
     runId,
+    startStage,
     loadout,
     controlsRef,
     reducedMotion,
@@ -77,6 +83,7 @@ const BreakoutCanvas = React.memo(
     isPaused: boolean
     isGameOver: boolean
     runId: number
+    startStage: number
     loadout: BreakoutRunLoadout
     controlsRef: React.MutableRefObject<BreakoutControlsRef>
     reducedMotion: boolean
@@ -87,7 +94,7 @@ const BreakoutCanvas = React.memo(
     return (
       <Canvas
         dpr={[1, 2]}
-        camera={{ position: [0, 14.4, 11.4], fov: 44, near: 0.1, far: 95 }}
+        camera={{ position: [0, 13.6, 11.4], fov: 44, near: 0.1, far: 95 }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
       >
         <BreakoutScene
@@ -95,6 +102,7 @@ const BreakoutCanvas = React.memo(
           isPaused={isPaused}
           isGameOver={isGameOver}
           runId={runId}
+          startStage={startStage}
           loadout={loadout}
           controlsRef={controlsRef}
           reducedMotion={reducedMotion}
@@ -113,6 +121,7 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
   const [shopTab, setShopTab] = useState<'upgrades' | 'finishes'>('upgrades')
 
   const [isPlaying, setIsPlaying] = useState(false)
+  const [isPaused, setIsPaused] = useState(false)
   const [isGameOver, setIsGameOver] = useState(false)
   const [runId, setRunId] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
@@ -123,7 +132,9 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
   const [activeLoadout, setActiveLoadout] = useState<BreakoutRunLoadout>(() => previewLoadout)
   const effectiveLoadout = isPlaying ? activeLoadout : previewLoadout
 
-  const [hud, setHud] = useState<BreakoutHudSnapshot>(() => makeInitialHud(previewLoadout))
+  const [hud, setHud] = useState<BreakoutHudSnapshot>(() =>
+    makeInitialHud(previewLoadout, store.selectedStartStage)
+  )
   const [feedback, setFeedback] = useState<{ id: number; text: string; color: string } | null>(null)
   const [lastSummary, setLastSummary] = useState<
     (BreakoutRunSummary & { pointsEarned: number; isNewRecord: boolean; diffLabel: string }) | null
@@ -136,6 +147,8 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
     pointerX: null,
     moveDir: 0,
     smashQueued: false,
+    feverQueued: false,
+    dashQueued: false,
   })
   const keysDownRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false })
   const feedbackTimerRef = useRef<number | null>(null)
@@ -144,8 +157,13 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
   const activeLoadoutRef = useRef(activeLoadout)
   const highScoreRef = useRef(store.highScoresByDifficulty[store.selectedDifficulty] ?? 0)
   const isPlayingRef = useRef(isPlaying)
+  const isPausedRef = useRef(isPaused)
   const isGameOverRef = useRef(isGameOver)
   const isShopOpenRef = useRef(isShopOpen)
+
+  useEffect(() => {
+    isPausedRef.current = isPaused
+  }, [isPaused])
 
   useEffect(() => {
     activeLoadoutRef.current = activeLoadout
@@ -247,6 +265,11 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isPlayingRef.current || isGameOverRef.current || isShopOpenRef.current) return
+      if (e.code === 'KeyP' && !e.repeat) {
+        setIsPaused((p) => !p)
+        return
+      }
+      if (isPausedRef.current) return
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
         e.preventDefault()
         keysDownRef.current.left = true
@@ -258,6 +281,12 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
       } else if ((e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') && !e.repeat) {
         e.preventDefault()
         controlsRef.current.smashQueued = true
+      } else if (e.code === 'KeyF' && !e.repeat) {
+        e.preventDefault()
+        controlsRef.current.feverQueued = true
+      } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+        e.preventDefault()
+        controlsRef.current.dashQueued = true
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -413,24 +442,40 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
   const startMatch = useCallback(() => {
     stadiumAudio.init()
     setIsShopOpen(false)
+    setIsPaused(false)
     const nextLoadout = buildBreakoutLoadout(store)
     controlsRef.current.pointerX = 0
     controlsRef.current.moveDir = 0
     controlsRef.current.smashQueued = false
+    controlsRef.current.feverQueued = false
+    controlsRef.current.dashQueued = false
     setActiveLoadout(nextLoadout)
     activeLoadoutRef.current = nextLoadout
     setLastSummary(null)
     setFeedback(null)
     setIsGameOver(false)
-    setHud(makeInitialHud(nextLoadout))
+    setHud(makeInitialHud(nextLoadout, store.selectedStartStage))
     setRunId((n) => n + 1)
     setIsPlaying(true)
   }, [store])
 
   const triggerSmashOrServe = useCallback(() => {
     stadiumAudio.init()
-    if (!isPlayingRef.current || isGameOverRef.current || isShopOpenRef.current) return
+    if (!isPlayingRef.current || isPausedRef.current || isGameOverRef.current || isShopOpenRef.current) return
     controlsRef.current.smashQueued = true
+  }, [])
+
+  const triggerFever = useCallback(() => {
+    stadiumAudio.init()
+    if (!isPlayingRef.current || isPausedRef.current || isGameOverRef.current || isShopOpenRef.current) return
+    controlsRef.current.feverQueued = true
+  }, [])
+
+  const stepStartStage = useCallback((delta: number) => {
+    setStore((prev) => {
+      const next = ((prev.selectedStartStage - 1 + delta + TOTAL_HANDCRAFTED_STAGES) % TOTAL_HANDCRAFTED_STAGES) + 1
+      return { ...prev, selectedStartStage: next }
+    })
   }, [])
 
   // Thumb slider trackpad pointer mapping (zero finger occlusion on phones!)
@@ -444,7 +489,9 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
   const handleSelectSport = useCallback((sportId: SportThemeId) => {
     stadiumAudio.init()
     stadiumAudio.playPaddleHit(sportId, false)
+    const nextSport = getSportTheme(sportId)
     setStore((prev) => ({ ...prev, selectedSport: sportId }))
+    setActiveLoadout((prev) => ({ ...prev, sport: nextSport }))
   }, [])
 
   const handleSelectDifficulty = useCallback((diffId: BreakoutDifficultyId) => {
@@ -562,16 +609,30 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
         <section
           ref={stageRef}
           className={`breakoutStageColumn${isFullscreen ? ' is-fullscreen' : ''}${
-            hud.damageFlash ? ' is-damaged' : hud.fireballTimer > 0 ? ' is-blaze' : ''
+            hud.damageFlash
+              ? ' is-damaged'
+              : hud.feverTimer > 0
+                ? ' is-fever'
+                : hud.fireballTimer > 0
+                  ? ' is-blaze'
+                  : ''
           }`}
+          style={
+            {
+              '--sport-sky': effectiveLoadout.sport.skyTopColor,
+              '--sport-horizon': effectiveLoadout.sport.skyHorizonColor,
+              '--sport-primary': effectiveLoadout.sport.primaryColor,
+            } as React.CSSProperties
+          }
           aria-label="Stadium Breaker Pro 3D arena and controls"
         >
           <div className="breakoutCanvasFrame">
             <BreakoutCanvas
               isPlaying={isPlaying}
-              isPaused={isShopOpen}
+              isPaused={isShopOpen || isPaused}
               isGameOver={isGameOver}
               runId={runId}
+              startStage={store.selectedStartStage}
               loadout={effectiveLoadout}
               controlsRef={controlsRef}
               reducedMotion={reducedMotion}
@@ -597,7 +658,7 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
               </div>
             )}
 
-            {/* Top-Right Lives & Remaining Bricks HUD */}
+            {/* Top-Right Lives, Remaining Bricks & Pause Button HUD */}
             {isPlaying && (
               <div className="breakoutHudRight">
                 <div className="breakoutStatBox">
@@ -611,12 +672,32 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
                   <span className="breakoutStatLabel">Targets</span>
                   <span className="breakoutStatVal">{hud.bricksRemaining}</span>
                 </div>
+                <button
+                  type="button"
+                  className="breakoutPauseBtn"
+                  onClick={() => setIsPaused((p) => !p)}
+                  aria-label={isPaused ? 'Resume match' : 'Pause match'}
+                  title={isPaused ? 'Resume (P)' : 'Pause (P)'}
+                >
+                  {isPaused ? '▶' : '⏸'}
+                </button>
               </div>
             )}
 
-            {/* Active Timed Powerup Chips */}
+            {/* Active Timed Powerup & Bonus Ring Chips */}
             {isPlaying && (
               <div className="breakoutPowerupStrip">
+                {hud.feverTimer > 0 && (
+                  <span className="breakoutPowerupChip" style={{ '--chip-color': '#fbbf24' } as React.CSSProperties}>
+                    🔥 FEVER 2× {hud.feverTimer.toFixed(1)}s
+                    <span className="breakoutPowerupChipBar" style={{ width: `${Math.min(100, (hud.feverTimer / 8.5) * 100)}%` }} />
+                  </span>
+                )}
+                {hud.bonusRingActive && (
+                  <span className="breakoutPowerupChip" style={{ '--chip-color': '#fde047' } as React.CSSProperties}>
+                    🎯 GOLDEN RING LIVE!
+                  </span>
+                )}
                 {hud.fireballTimer > 0 && (
                   <span className="breakoutPowerupChip" style={{ '--chip-color': '#f97316' } as React.CSSProperties}>
                     🔥 BLAZE {hud.fireballTimer.toFixed(1)}s
@@ -670,6 +751,39 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
               <span aria-hidden="true">{isFullscreen ? '✕' : '⛶'}</span>
               <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
             </button>
+
+            {/* Pause Overlay (Switch Sport Live, Resume or Restart!) */}
+            {isPlaying && isPaused && (
+              <div className="breakoutOverlay">
+                <div className="breakoutOverlayTitle">MATCH PAUSED</div>
+                <div className="breakoutPickerBlock">
+                  <span className="breakoutPickerLabel">Switch Sport Venue Live</span>
+                  <div className="breakoutGrid4">
+                    {SPORT_THEMES.map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        className={`breakoutChoiceBtn${effectiveLoadout.sport.id === sp.id ? ' is-selected' : ''}`}
+                        style={{ '--choice-color': sp.primaryColor } as React.CSSProperties}
+                        onClick={() => handleSelectSport(sp.id)}
+                      >
+                        <span className="breakoutChoiceName">
+                          {sp.icon} {sp.shortLabel}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="breakoutOverlayActions">
+                  <button type="button" className="breakoutPrimaryCta" onClick={() => setIsPaused(false)}>
+                    ▶ RESUME MATCH
+                  </button>
+                  <button type="button" className="breakoutSecondaryCta" onClick={startMatch}>
+                    ↻ RESTART
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Start / Pre-Match Menu Overlay */}
             {!isPlaying && !isGameOver && (
@@ -727,6 +841,32 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
                         <span className="breakoutChoiceSub">{d.badge}</span>
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* Stage Selector (All 8 Handcrafted Stadium Formations!) */}
+                <div className="breakoutPickerBlock">
+                  <div className="breakoutStageSelectRow">
+                    <button
+                      type="button"
+                      className="breakoutStageStepBtn"
+                      onClick={() => stepStartStage(-1)}
+                      aria-label="Previous starting stage"
+                    >
+                      ◀
+                    </button>
+                    <span className="breakoutStageSelectInfo">
+                      STAGE {store.selectedStartStage} / {TOTAL_HANDCRAFTED_STAGES} ·{' '}
+                      {STAGE_NAMES[store.selectedStartStage - 1]?.toUpperCase()}
+                    </span>
+                    <button
+                      type="button"
+                      className="breakoutStageStepBtn"
+                      onClick={() => stepStartStage(1)}
+                      aria-label="Next starting stage"
+                    >
+                      ▶
+                    </button>
                   </div>
                 </div>
 
@@ -791,8 +931,8 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
                     <strong>{lastSummary.maxCombo}×</strong>
                   </div>
                   <div className="breakoutSummaryBox">
-                    <span>Smashes</span>
-                    <strong>{lastSummary.powerSmashes}</strong>
+                    <span>Bullseyes</span>
+                    <strong>🎯 {lastSummary.bullseyesHit}</strong>
                   </div>
                 </div>
 
@@ -815,7 +955,7 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
             )}
           </div>
 
-          {/* Flush Bottom Ergonomic Thumb Trackpad & Power Smash Deck */}
+          {/* Flush Bottom Ergonomic Thumb Trackpad, Fever Overdrive & Power Smash Deck */}
           <div className="breakoutControlDock">
             <div className="breakoutDockRow">
               <div
@@ -841,6 +981,35 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
 
               <button
                 type="button"
+                className={`breakoutFeverBtn${
+                  hud.feverTimer > 0 ? ' is-active' : hud.feverCharge >= 100 ? ' is-ready' : ''
+                }`}
+                disabled={hud.feverCharge < 100 && hud.feverTimer <= 0}
+                onClick={triggerFever}
+                title="Ignite Stadium Fever (2× Score + Blaze Ball + Wide + Shield) [Key: F]"
+              >
+                <span>🔥 FEVER</span>
+                <small>
+                  {hud.feverTimer > 0
+                    ? `${hud.feverTimer.toFixed(1)}s`
+                    : hud.feverCharge >= 100
+                      ? 'IGNITE [F]'
+                      : `${hud.feverCharge}%`}
+                </small>
+                <span
+                  className="breakoutFeverBar"
+                  style={{
+                    width: `${
+                      hud.feverTimer > 0
+                        ? Math.min(100, Math.round((hud.feverTimer / 8.5) * 100))
+                        : hud.feverCharge
+                    }%`,
+                  }}
+                />
+              </button>
+
+              <button
+                type="button"
                 className={`breakoutSmashBtn${hud.hasStuckBall || hud.smashReady ? ' is-ready' : ''}`}
                 onPointerDown={(e) => {
                   e.preventDefault()
@@ -851,12 +1020,12 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
                 {hud.hasStuckBall
                   ? `🚀 SERVE ${effectiveLoadout.sport.icon}`
                   : hud.smashReady
-                    ? '⚡ POWER SMASH'
-                    : 'RECHARGING...'}
+                    ? '⚡ SMASH'
+                    : 'WAIT...'}
               </button>
             </div>
             <div className="breakoutKeyHint">
-              Mouse / Drag Court / Thumb Track / A-D / ←-→ to Steer · Space / Click to Serve &amp; Time Power Smash!
+              Mouse / Drag / A-D to Steer · Space: Serve &amp; Power Smash · Shift: Quick-Dash · F: Stadium Fever · P: Pause
             </div>
           </div>
         </section>
@@ -899,31 +1068,31 @@ export const BreakoutGameView = ({ onBack }: { onBack: () => void }) => {
           <div className="breakoutSideCard">
             <div className="breakoutSideHeader">
               <span>CHAMPIONSHIP FIELD GUIDE</span>
-              <span>6 STAGES</span>
+              <span>8 STAGES</span>
             </div>
             <div className="breakoutGuideList">
               <div className="breakoutGuideRow">
+                <span>🔥</span>
+                <span>
+                  <strong>Stadium Fever (F):</strong> Fill 100% Fever to unleash 8.5s of 2× Score, Blaze Shots, Wide Guard &amp; Goal Shield!
+                </span>
+              </div>
+              <div className="breakoutGuideRow">
+                <span>🎯</span>
+                <span>
+                  <strong>Golden Bonus Ring:</strong> Thread a ball through the drifting midfield hoop for +400 PTS, +35% Fever &amp; an instant powerup!
+                </span>
+              </div>
+              <div className="breakoutGuideRow">
                 <span>⚡</span>
                 <span>
-                  <strong>Power Smash:</strong> Hit <strong>Space</strong> or <strong>SMASH</strong> right as the ball strikes your paddle to fire a 2× damage golden shot!
+                  <strong>Power Smash &amp; Dash:</strong> Time <strong>Space</strong> on impact for 2× golden shots; tap <strong>Shift</strong> to quick-dash dive!
                 </span>
               </div>
               <div className="breakoutGuideRow">
                 <span>💥</span>
                 <span>
-                  <strong>Pyro Cores:</strong> Pulsing orange hazard bricks detonate in a 3×3 chain blast!
-                </span>
-              </div>
-              <div className="breakoutGuideRow">
-                <span>🏆</span>
-                <span>
-                  <strong>24K Trophy Vaults:</strong> 3-HP gold blocks with massive points &amp; near-guaranteed powerup drops.
-                </span>
-              </div>
-              <div className="breakoutGuideRow">
-                <span>🥅</span>
-                <span>
-                  <strong>Chrome Goalposts:</strong> Solid steel bumpers &amp; moving goalies ricochet shots for slick bank angles.
+                  <strong>Pyro Cores &amp; Goalies:</strong> Detonate orange cores for 3×3 chain blasts and bank around patrolling chrome goalies!
                 </span>
               </div>
             </div>

@@ -170,7 +170,7 @@ function App() {
             navigate({ name: 'home' })
           }}
           headerRight={
-            <div className="headerCube" aria-label="2D weight lifting mini game">
+            <div className="headerCube" aria-label="3D barbell reactor mini game">
               <ThreeDemo theme={theme} onOpenBeatGame={() => navigate({ name: 'beat' })} />
             </div>
           }

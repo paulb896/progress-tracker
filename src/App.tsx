@@ -10,6 +10,7 @@ import { RunRoutineView } from './screens/RunRoutineView'
 import { CompletionDetailView } from './screens/CompletionDetailView'
 import { GameView } from './screens/GameView'
 import { BeatGameView } from './screens/BeatGameView'
+import { BreakoutGameView } from './screens/BreakoutGameView'
 import { useRoutines } from './routines/useRoutines'
 import { useCompletions } from './completions/useCompletions'
 import { makeId } from './routines/id'
@@ -82,7 +83,12 @@ function App() {
   const completionForView =
     route.name === 'completed' ? completions.find((c) => c.id === route.completionId) ?? null : null
 
-  const isWide = route.name === 'run' || route.name === 'stats' || route.name === 'beat' || route.name === 'game'
+  const isWide =
+    route.name === 'run' ||
+    route.name === 'stats' ||
+    route.name === 'beat' ||
+    route.name === 'game' ||
+    route.name === 'breakout'
   const activeWorkoutDoneCount = activeWorkoutRoutine
     ? activeWorkoutRoutine.exercises.reduce((acc, ex) => acc + (currentWorkout?.doneByExerciseId[ex.id] ? 1 : 0), 0)
     : 0
@@ -148,6 +154,7 @@ function App() {
           onStats={() => navigate({ name: 'stats' })}
           onPlayGame={() => navigate({ name: 'game' })}
           onPlayBeatGame={() => navigate({ name: 'beat' })}
+          onPlayBreakoutGame={() => navigate({ name: 'breakout' })}
           onEdit={(routineId) => navigate({ name: 'edit', routineId })}
           onRun={(routineId) => {
             isEndingWorkoutRef.current = false
@@ -326,6 +333,12 @@ function App() {
       {route.name === 'beat' ? (
         <main className="content">
           <BeatGameView onBack={() => navigate({ name: 'home' })} />
+        </main>
+      ) : null}
+
+      {route.name === 'breakout' ? (
+        <main className="content">
+          <BreakoutGameView onBack={() => navigate({ name: 'home' })} />
         </main>
       ) : null}
 

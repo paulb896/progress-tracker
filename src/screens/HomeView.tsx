@@ -21,6 +21,7 @@ type HomeViewProps = {
   onStats: () => void
   onPlayGame: () => void
   onPlayBeatGame: () => void
+  onPlayBreakoutGame: () => void
   headerRight?: React.ReactNode
 }
 
@@ -53,6 +54,7 @@ export const HomeView = ({
   onHowTo,
   onPlayGame,
   onPlayBeatGame,
+  onPlayBreakoutGame,
   onEdit,
   onRun,
   onStartTemplate,
@@ -278,6 +280,46 @@ export const HomeView = ({
 
                   <div className="summaryFooter homeCardFooter">
                     <span className="homeSimLaunchText">Launch Beat Agents →</span>
+                  </div>
+                </div>
+
+                {/* Stadium Breaker Pro 3D Sports Breakout element */}
+                <div
+                  className="pt-cell homeRoutineCard homeSimulatorCard"
+                  style={{ '--element-color': '#10b981' } as React.CSSProperties}
+                  onClick={onPlayBreakoutGame}
+                >
+                  <div className="pt-header">
+                    <span className="pt-number">#102</span>
+                    <span className="pt-group">SPORTS LAB • 3D</span>
+                    <span className="homeCardRunPill">PLAY ▸</span>
+                  </div>
+
+                  <div className="homeCardMain">
+                    <div className="homeCardTile" aria-hidden="true">
+                      <span className="homeCardTileNumber">102</span>
+                      <span className="pt-symbol">Sb</span>
+                      <span className="homeCardTileMass">3D.PRO</span>
+                    </div>
+                    <div className="homeCardBody">
+                      <span className="pt-name">Stadium Breaker Pro</span>
+                      <span className="pt-mass">3D Sports Breakout</span>
+                      <div className="homeCardTags">
+                        <span className="homeMuscleTag">4 Sports Arenas</span>
+                        <span className="homeMuscleTag">Power Smash</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="homeExerciseFormulaList" aria-hidden="true">
+                    <div className="homeExerciseChip">
+                      <span className="homeExerciseChipSym">⚽</span>
+                      <span className="homeExerciseChipName">4 Sports · 6 Stages</span>
+                    </div>
+                  </div>
+
+                  <div className="summaryFooter homeCardFooter">
+                    <span className="homeSimLaunchText">Enter Stadium Arena →</span>
                   </div>
                 </div>
 

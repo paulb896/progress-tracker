@@ -1,0 +1,972 @@
+/* ==========================================================================
+   STADIUM BREAKER PRO — 3D REALISTIC SPORTS BREAKOUT
+   ========================================================================== */
+
+.breakoutPage {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 4px 0 28px;
+}
+
+.breakoutHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-right: 54px;
+}
+
+.breakoutHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.breakoutHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.breakoutShopBtn,
+.breakoutSoundBtn,
+.breakoutFullscreenBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+}
+
+.breakoutShopBtn {
+  border-color: rgba(251, 191, 36, 0.44);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(16, 185, 129, 0.12));
+}
+
+.breakoutShopBtn.has-upgrade {
+  border-color: rgba(52, 211, 153, 0.65);
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.28);
+}
+
+.breakoutFullscreenBtn {
+  border-color: rgba(34, 211, 238, 0.42);
+  background: rgba(6, 182, 212, 0.12);
+}
+
+.breakoutFullscreenBtn.is-active {
+  border-color: rgba(251, 113, 133, 0.58);
+  background: rgba(251, 113, 133, 0.16);
+}
+
+.breakoutShopBtn:hover,
+.breakoutSoundBtn:hover,
+.breakoutFullscreenBtn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: var(--surface-3);
+}
+
+.breakoutShopBtn:active,
+.breakoutSoundBtn:active,
+.breakoutFullscreenBtn:active {
+  transform: scale(0.97);
+}
+
+.breakoutDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+
+/* Main 2-Column Responsive Layout */
+.breakoutLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 20px;
+  align-items: start;
+}
+
+.breakoutStageColumn {
+  container: breakout-stage / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: #040712;
+  box-shadow:
+    0 22px 54px rgba(2, 6, 23, 0.55),
+    0 0 28px rgba(16, 185, 129, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.breakoutStageColumn.is-blaze {
+  border-color: rgba(249, 115, 22, 0.82);
+  box-shadow: 0 22px 54px rgba(2, 6, 23, 0.55), 0 0 36px rgba(249, 115, 22, 0.36);
+}
+
+.breakoutStageColumn.is-damaged {
+  border-color: rgba(251, 113, 133, 0.92);
+  box-shadow: 0 22px 54px rgba(2, 6, 23, 0.55), 0 0 42px rgba(251, 113, 133, 0.52);
+}
+
+/* Immersive Fullscreen (Native + CSS 100dvh fallback) */
+.breakoutStageColumn.is-fullscreen,
+.breakoutStageColumn:fullscreen,
+.breakoutStageColumn:-webkit-full-screen {
+  position: fixed;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  z-index: 9999;
+  border-radius: 0;
+  border: none;
+  margin: 0;
+  box-shadow: none;
+  background: #040712;
+}
+
+.breakoutStageColumn.is-fullscreen .breakoutCanvasFrame,
+.breakoutStageColumn:fullscreen .breakoutCanvasFrame,
+.breakoutStageColumn:-webkit-full-screen .breakoutCanvasFrame {
+  flex: 1 1 auto;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.breakoutStageColumn.is-fullscreen .breakoutHudLeft,
+.breakoutStageColumn:fullscreen .breakoutHudLeft {
+  top: max(12px, env(safe-area-inset-top, 12px));
+  left: max(12px, env(safe-area-inset-left, 12px));
+}
+
+.breakoutStageColumn.is-fullscreen .breakoutHudRight,
+.breakoutStageColumn:fullscreen .breakoutHudRight {
+  top: max(12px, env(safe-area-inset-top, 12px));
+  right: max(12px, env(safe-area-inset-right, 12px));
+}
+
+.breakoutStageColumn.is-fullscreen .breakoutControlDock,
+.breakoutStageColumn:fullscreen .breakoutControlDock {
+  padding: 10px max(12px, env(safe-area-inset-right, 12px)) max(12px, env(safe-area-inset-bottom, 12px))
+    max(12px, env(safe-area-inset-left, 12px));
+}
+
+.breakoutCanvasFrame {
+  position: relative;
+  background: #040712;
+  min-height: 480px;
+  height: clamp(460px, 62dvh, 650px);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.breakoutCanvasFrame canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Top-Left & Top-Right Frosted Glass Broadcast HUD */
+.breakoutHudLeft {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 15;
+  background: rgba(3, 7, 20, 0.8);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  padding: 9px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 154px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.breakoutHudBadgeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.breakoutStagePill {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: color-mix(in srgb, var(--sport-color, #10b981) 28%, rgba(3, 7, 20, 0.85));
+  border: 1px solid var(--sport-color, #10b981);
+}
+
+.breakoutComboPill {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.2);
+  border: 1px solid #fbbf24;
+  color: #fde047;
+}
+
+.breakoutScoreNum {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 22px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+  line-height: 1.1;
+}
+
+.breakoutStageSub {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9.5px;
+  color: #94a3b8;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.breakoutHudRight {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 15;
+  display: flex;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.breakoutStatBox {
+  background: rgba(3, 7, 20, 0.8);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 12px;
+  padding: 7px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+  min-width: 60px;
+}
+
+.breakoutStatLabel {
+  display: block;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.breakoutStatVal {
+  display: block;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #e0f2fe;
+  margin-top: 2px;
+}
+
+/* Active Powerup Strip Bottom-Left */
+.breakoutPowerupStrip {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 78px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.breakoutPowerupChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(3, 8, 22, 0.86);
+  border: 1px solid var(--chip-color, #38bdf8);
+  color: #f8fafc;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  overflow: hidden;
+}
+
+.breakoutPowerupChipBar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--chip-color, #38bdf8);
+}
+
+/* Fullscreen FAB */
+.breakoutFsFab {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 40px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(34, 211, 238, 0.46);
+  background: rgba(3, 8, 22, 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e0f2fe;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.breakoutFsFab.is-active {
+  border-color: rgba(251, 113, 133, 0.65);
+  background: rgba(34, 8, 22, 0.88);
+  color: #fda4af;
+}
+
+/* Floating Feedback Banner */
+@keyframes breakoutBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.breakoutFeedbackBanner {
+  position: absolute;
+  top: 26%;
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  max-width: calc(100% - 24px);
+  z-index: 20;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(2, 6, 18, 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid currentColor;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: clamp(13px, 2.5cqi, 20px);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: breakoutBannerIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+}
+
+/* Frosted Start & Game Over Overlays */
+.breakoutOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: radial-gradient(ellipse at 50% 42%, rgba(3, 8, 22, 0.7) 0%, rgba(2, 5, 16, 0.92) 76%);
+  backdrop-filter: blur(7px) saturate(1.18);
+  -webkit-backdrop-filter: blur(7px) saturate(1.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  text-align: center;
+  gap: 11px;
+  overflow-y: auto;
+}
+
+.breakoutOverlayTitle {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: clamp(21px, 3.6cqi, 31px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #f8fafc;
+  text-shadow: 0 0 18px rgba(16, 185, 129, 0.6);
+  text-wrap: balance;
+}
+
+.breakoutOverlayCopy {
+  max-width: 470px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(226, 232, 240, 0.88);
+  text-wrap: pretty;
+}
+
+.breakoutPickerBlock {
+  width: 100%;
+  max-width: 490px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.breakoutPickerLabel {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  text-align: left;
+}
+
+.breakoutGrid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.breakoutChoiceBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 50px;
+  padding: 7px 5px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.78);
+  color: #cbd5e1;
+  font-family: 'Share Tech Mono', monospace;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.breakoutChoiceBtn:hover:not(.is-selected) {
+  border-color: var(--choice-color, #38bdf8);
+  color: #ffffff;
+}
+
+.breakoutChoiceBtn.is-selected {
+  background: color-mix(in srgb, var(--choice-color, #38bdf8) 24%, rgba(8, 14, 30, 0.94));
+  border-color: var(--choice-color, #38bdf8);
+  color: #ffffff;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--choice-color, #38bdf8) 38%, transparent);
+}
+
+.breakoutChoiceName {
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.breakoutChoiceSub {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--choice-color, #38bdf8);
+}
+
+.breakoutTagline {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(2, 6, 20, 0.65);
+  border: 1px solid color-mix(in srgb, var(--choice-color, #38bdf8) 35%, transparent);
+}
+
+.breakoutPowerupLegend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 480px;
+}
+
+.breakoutLegendPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid var(--pill-color, rgba(255, 255, 255, 0.16));
+}
+
+.breakoutOverlayActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.breakoutPrimaryCta {
+  min-height: 46px;
+  padding: 10px 24px;
+  border-radius: 13px;
+  border: none;
+  background: linear-gradient(135deg, #10b981 0%, #22d3ee 100%);
+  color: #030712;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(16, 185, 129, 0.36);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.breakoutPrimaryCta:hover {
+  filter: brightness(1.07);
+}
+
+.breakoutPrimaryCta:active {
+  transform: scale(0.97);
+}
+
+.breakoutSecondaryCta {
+  min-height: 46px;
+  padding: 10px 18px;
+  border-radius: 13px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fef08a;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.breakoutSummaryGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+
+.breakoutSummaryBox {
+  padding: 8px 6px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.breakoutSummaryBox span {
+  display: block;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.breakoutSummaryBox strong {
+  display: block;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 15px;
+  color: #f8fafc;
+  margin-top: 2px;
+}
+
+/* Flush Arcade Control Dock Beneath 3D Arena (Thumb Slider + Smash Button!) */
+.breakoutControlDock {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(6, 11, 26, 0.98) 0%, rgba(3, 6, 18, 0.99) 100%);
+  border-top: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.breakoutDockRow {
+  display: grid;
+  grid-template-columns: 1.65fr 1fr;
+  gap: 9px;
+  align-items: stretch;
+}
+
+.breakoutThumbTrack {
+  position: relative;
+  min-height: 52px;
+  border-radius: 14px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(56, 189, 248, 0.08) 0 1px,
+      transparent 1px 22px
+    ),
+    rgba(10, 18, 38, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+.breakoutThumbTrackLabel {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: rgba(186, 230, 253, 0.8);
+  pointer-events: none;
+}
+
+.breakoutSmashBtn {
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.26), rgba(249, 115, 22, 0.22));
+  color: #fef08a;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.breakoutSmashBtn.is-ready {
+  background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%);
+  color: #030712;
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.36);
+}
+
+.breakoutSmashBtn:active {
+  transform: scale(0.97);
+}
+
+.breakoutKeyHint {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.78);
+  text-align: center;
+}
+
+/* Right Telemetry Sidebar */
+.breakoutSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.breakoutSideCard {
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.breakoutSideHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.breakoutSideBigVal {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 28px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.05;
+}
+
+.breakoutSideMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.breakoutSideMetaGrid span {
+  display: block;
+  font-size: 9px;
+  font-family: 'Share Tech Mono', monospace;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.breakoutSideMetaGrid strong {
+  display: block;
+  font-size: 14px;
+  font-family: 'Share Tech Mono', monospace;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.breakoutGuideList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.breakoutGuideRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* Native <dialog> Pro Shop Modal (Modern Web Guidance) */
+.breakoutShopDialog {
+  padding: 0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 22px;
+  background: linear-gradient(180deg, #091124 0%, #040712 100%);
+  color: #f8fafc;
+  width: min(560px, calc(100dvw - 24px));
+  max-height: min(84dvh, 720px);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.breakoutShopDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.breakoutShopDialog:modal {
+  overscroll-behavior: contain;
+}
+
+.breakoutShopDialog::backdrop {
+  background: rgba(2, 6, 18, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.breakoutShopHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.breakoutShopTitle {
+  margin: 0;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+}
+
+.breakoutShopCloseBtn {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.9);
+  color: #e2e8f0;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.breakoutShopTabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 18px 0;
+}
+
+.breakoutShopTab {
+  flex: 1;
+  min-height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.72);
+  color: #94a3b8;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.breakoutShopTab.is-active {
+  border-color: #22d3ee;
+  background: rgba(6, 182, 212, 0.18);
+  color: #ffffff;
+}
+
+.breakoutShopBody {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.breakoutShopItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.breakoutShopItem.is-equipped {
+  border-color: #22d3ee;
+  background: rgba(8, 51, 68, 0.45);
+}
+
+.breakoutSwatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.breakoutShopItemInfo {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.breakoutShopItemName {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.breakoutShopItemDesc {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.breakoutBuyBtn {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.2);
+  color: #e0f2fe;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.breakoutBuyBtn.is-buyable {
+  border-color: #34d399;
+  background: linear-gradient(135deg, #10b981, #22d3ee);
+  color: #030712;
+}
+
+.breakoutBuyBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Responsive Stacking */
+@media (max-width: 1040px) {
+  .breakoutLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .breakoutHeader {
+    padding-right: 48px;
+  }
+
+  .breakoutCanvasFrame {
+    min-height: 410px;
+    height: clamp(390px, 56dvh, 520px);
+  }
+
+  .breakoutGrid4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .breakoutKeyHint {
+    display: none;
+  }
+
+  .breakoutHudLeft {
+    min-width: 122px;
+    padding: 7px 10px;
+  }
+
+  .breakoutScoreNum {
+    font-size: 18px;
+  }
+}

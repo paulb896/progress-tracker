@@ -5,6 +5,7 @@ import {
   PHYSICS_CONSTANTS,
   SPHERE_RADIUS,
   createInitialMomentumState,
+  getHazardCurrentY,
   getLoopLeadZ,
   getSkyRailFrame,
   getTerrainFrame,
@@ -12,6 +13,7 @@ import {
   getVisibleFeatures,
   isInsideLoopSpan,
   quinticSmoothstep,
+  setActiveTerrainDifficulty,
   stepMomentumPhysics,
   type GameEvent,
   type LoopFeature,
@@ -33,6 +35,9 @@ export interface HudSnapshot {
   inLoop: boolean
   onSkyRail: boolean
   loopsCleared: number
+  shields: number
+  maxShields: number
+  damageFlash: boolean
   orbsCollected: number
   powerupsCollected: number
   airJumpCharges: number
@@ -54,6 +59,8 @@ export interface RunSummary {
   orbsCollected: number
   powerupsCollected: number
   loopsCleared: number
+  hazardsSmashed: number
+  wrecked: boolean
 }
 
 export interface InputControlsRef {
@@ -98,6 +105,8 @@ const MAX_HOOPS = 4
 const MAX_CHECKPOINTS = 2
 const MAX_POWERUP_PODS = 5
 const MAX_ORBS = 48
+const MAX_BARRIERS = 5
+const MAX_MINES = 6
 
 const TRAIL_POINTS = 40
 const MAX_SPARKS = 72
@@ -628,6 +637,9 @@ function buildHudSnapshot(state: MomentumState, isPumping: boolean): HudSnapshot
     inLoop: state.activeLoop !== null,
     onSkyRail: state.activeSkyRail !== null,
     loopsCleared: state.loopsCleared,
+    shields: state.shields,
+    maxShields: state.maxShields,
+    damageFlash: state.invulnTimer > 0.85,
     orbsCollected: state.orbsCollected,
     powerupsCollected: state.powerupsCollected,
     airJumpCharges: state.airJumpCharges,
@@ -658,8 +670,21 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
 
   const loadoutRef = useRef(loadout)
   useEffect(() => {
+    const prevDiffId = loadoutRef.current.difficulty.id
     loadoutRef.current = loadout
     physicsRef.current.loadout = loadout
+    if (prevDiffId !== loadout.difficulty.id) {
+      setActiveTerrainDifficulty(loadout.difficulty, loadout.activeBoosters.powerupSurge)
+      lastWindowStartRef.current = Number.NaN
+      geometries.loops.forEach((lp) => {
+        lp.builtLoopId = -1
+      })
+      geometries.skyRails.forEach((sr) => {
+        sr.builtRailId = -1
+      })
+      refreshTrackMeshes(camBaseRef.current.x)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadout])
 
   const physicsRef = useRef<MomentumState>(createInitialMomentumState(loadout))
@@ -715,6 +740,10 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
 
   const shockwaveMeshRefs = useRef<(THREE.Mesh | null)[]>([])
   const shockwaveMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([])
+  const barrierGroupRefs = useRef<(THREE.Group | null)[]>([])
+  const mineGroupRefs = useRef<(THREE.Group | null)[]>([])
+  const mineCoreRefs = useRef<(THREE.Mesh | null)[]>([])
+  const mineRingRefs = useRef<(THREE.Mesh | null)[]>([])
 
   const samplesRef = useRef({
     x: new Float32Array(TRACK_SAMPLES),
@@ -1086,9 +1115,9 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
 
     if (isPlaying && !isGameOver) {
       if (pState.freezeTimer <= 0) {
-        pState.timeLeft = Math.max(0, pState.timeLeft - dt)
+        pState.timeLeft = Math.max(0, pState.timeLeft - dt * pState.loadout.difficulty.timeDrainRate)
       }
-      if (pState.timeLeft <= 0) {
+      if (pState.timeLeft <= 0 || pState.wrecked) {
         gameAudio.stopPump()
         onHudUpdate(buildHudSnapshot(pState, false))
         onGameOver({
@@ -1098,6 +1127,8 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           orbsCollected: pState.orbsCollected,
           powerupsCollected: pState.powerupsCollected,
           loopsCleared: pState.loopsCleared,
+          hazardsSmashed: pState.hazardsSmashed,
+          wrecked: pState.wrecked,
         })
         return
       }
@@ -1145,6 +1176,31 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
             shakeRef.current = Math.max(shakeRef.current, 0.3)
             trailFlashTimerRef.current = 1.2
             trailFlashColorRef.current.set('#22d3ee')
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'loop-fail':
+            gameAudio.playLanded(true)
+            spawnBurst(ev.x, ev.y, '#f59e0b', 14, 0.9, ez)
+            shakeRef.current = Math.max(shakeRef.current, 0.2)
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'hazard-hit':
+            gameAudio.playHazardHit()
+            spawnBurst(ev.x, ev.y, '#fb7185', 26, 1.45, ez)
+            spawnShockwave(ev.x, ev.y, '#fb7185', 'vertical', 3.1, ez)
+            shakeRef.current = Math.max(shakeRef.current, 0.44)
+            trailFlashTimerRef.current = 0.75
+            trailFlashColorRef.current.set('#fb7185')
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'hazard-smash':
+            gameAudio.playHazardSmash()
+            spawnBurst(ev.x, ev.y, '#fb923c', 26, 1.6, ez)
+            spawnBurst(ev.x, ev.y, '#fde047', 12, 1.3, ez)
+            spawnShockwave(ev.x, ev.y, '#fb923c', 'vertical', 3.2, ez)
+            shakeRef.current = Math.max(shakeRef.current, 0.26)
+            trailFlashTimerRef.current = 0.85
+            trailFlashColorRef.current.set('#fb923c')
             if (ev.text && ev.color) onFeedback(ev.text, ev.color)
             break
           case 'sky-rail-land':
@@ -1311,7 +1367,8 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       sphereRollRef.current.rotation.z = pState.rollAngle
     }
     if (sphereCoreMatRef.current) {
-      sphereCoreMatRef.current.color.set(activeSkin.sphereColor)
+      const invulnFlash = pState.invulnTimer > 0 && Math.floor(elapsedRef.current * 18) % 2 === 0
+      sphereCoreMatRef.current.color.set(invulnFlash ? '#fb7185' : activeSkin.sphereColor)
       sphereCoreMatRef.current.metalness = activeSkin.metalness
       sphereCoreMatRef.current.roughness = activeSkin.roughness
     }
@@ -1434,8 +1491,13 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
 
     refreshTrackMeshes(cb.x)
 
-    // Update all visible procedural features (Loops, Sky-Rails, Pads, Hoops, Powerups, Orbs, Checkpoints)
-    const visible = getVisibleFeatures(cb.x - 44, cb.x + 92, pState.loadout.activeBoosters.powerupSurge)
+    // Update all visible procedural features (Loops, Sky-Rails, Pads, Hoops, Powerups, Orbs, Hazards, Checkpoints)
+    const visible = getVisibleFeatures(
+      cb.x - 44,
+      cb.x + 92,
+      pState.loadout.difficulty,
+      pState.loadout.activeBoosters.powerupSurge
+    )
     const s = samplesRef.current
 
     // 1. Pooled 360° Helical Loops
@@ -1589,7 +1651,49 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       orbsRef.current.instanceMatrix.needsUpdate = true
     }
 
-    // 7. Checkpoint Arches
+    // 7. Difficulty Hazards (Crimson Laser Rail Barriers & Floating/Moving Plasma Mines)
+    let barrierSlot = 0
+    let mineSlot = 0
+    for (let i = 0; i < visible.hazards.length; i++) {
+      const haz = visible.hazards[i]
+      if (pState.hitHazardIds.has(haz.id)) continue
+      const hy = getHazardCurrentY(haz, pState.elapsedTime)
+      if (haz.kind === 'barrier' && barrierSlot < MAX_BARRIERS) {
+        const g = barrierGroupRefs.current[barrierSlot]
+        if (g) {
+          g.visible = true
+          g.position.set(haz.x, hy, 0)
+        }
+        barrierSlot++
+      } else if (haz.kind === 'mine' && mineSlot < MAX_MINES) {
+        const g = mineGroupRefs.current[mineSlot]
+        const core = mineCoreRefs.current[mineSlot]
+        const ring = mineRingRefs.current[mineSlot]
+        if (g) {
+          g.visible = true
+          g.position.set(haz.x, hy, 0)
+        }
+        if (core) {
+          core.rotation.x = elapsedRef.current * 2.8 + haz.id
+          core.rotation.y = elapsedRef.current * 3.4
+        }
+        if (ring) {
+          ring.rotation.z = -elapsedRef.current * 3.2
+          ring.rotation.x = Math.sin(elapsedRef.current * 2.0 + haz.id) * 0.5
+        }
+        mineSlot++
+      }
+    }
+    for (; barrierSlot < MAX_BARRIERS; barrierSlot++) {
+      const g = barrierGroupRefs.current[barrierSlot]
+      if (g) g.visible = false
+    }
+    for (; mineSlot < MAX_MINES; mineSlot++) {
+      const g = mineGroupRefs.current[mineSlot]
+      if (g) g.visible = false
+    }
+
+    // 8. Checkpoint Arches
     for (let i = 0; i < MAX_CHECKPOINTS; i++) {
       const group = checkpointGroupRefs.current[i]
       if (!group) continue
@@ -2049,6 +2153,73 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           roughness={0.18}
         />
       </instancedMesh>
+
+      {/* Pooled Crimson Laser Rail Barriers (Jump over, ride Sky-Rail, or Smash with Dash/Overdrive!) */}
+      {Array.from({ length: MAX_BARRIERS }).map((_, idx) => (
+        <group
+          key={`barrier-pool-${idx}`}
+          ref={(el) => {
+            barrierGroupRefs.current[idx] = el
+          }}
+          visible={false}
+        >
+          {/* Left & Right Emitter Posts */}
+          <mesh position={[0, 0.78, 0.46]}>
+            <boxGeometry args={[0.14, 1.56, 0.14]} />
+            <meshStandardMaterial color="#1e1b2e" emissive="#e11d48" emissiveIntensity={0.6} metalness={0.7} roughness={0.3} />
+          </mesh>
+          <mesh position={[0, 0.78, -0.46]}>
+            <boxGeometry args={[0.14, 1.56, 0.14]} />
+            <meshStandardMaterial color="#1e1b2e" emissive="#e11d48" emissiveIntensity={0.6} metalness={0.7} roughness={0.3} />
+          </mesh>
+          {/* 3 Blazing Crimson Laser Beams */}
+          {[0.45, 0.92, 1.38].map((ly) => (
+            <mesh key={ly} position={[0, ly, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.048, 0.048, 0.92, 10]} />
+              <meshBasicMaterial color="#fb7185" />
+            </mesh>
+          ))}
+          {/* Translucent Warning Energy Field */}
+          <mesh position={[0, 0.85, 0]}>
+            <boxGeometry args={[0.06, 1.35, 0.84]} />
+            <meshBasicMaterial color="#ef4444" transparent opacity={0.32} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Pooled Mid-Air Floating / Oscillating Plasma Mines */}
+      {Array.from({ length: MAX_MINES }).map((_, idx) => (
+        <group
+          key={`mine-pool-${idx}`}
+          ref={(el) => {
+            mineGroupRefs.current[idx] = el
+          }}
+          visible={false}
+        >
+          <mesh
+            ref={(el) => {
+              mineCoreRefs.current[idx] = el
+            }}
+          >
+            <octahedronGeometry args={[0.48, 0]} />
+            <meshStandardMaterial
+              color="#fb7185"
+              emissive="#e11d48"
+              emissiveIntensity={1.65}
+              metalness={0.4}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh
+            ref={(el) => {
+              mineRingRefs.current[idx] = el
+            }}
+          >
+            <torusGeometry args={[0.72, 0.048, 8, 28]} />
+            <meshBasicMaterial color="#f97316" />
+          </mesh>
+        </group>
+      ))}
 
       {/* Pooled Checkpoint Milestone Arches */}
       {Array.from({ length: MAX_CHECKPOINTS }).map((_, idx) => (

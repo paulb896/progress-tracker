@@ -1,5 +1,6 @@
 import {
   POWERUP_META,
+  type DifficultyConfig,
   type PowerupKind,
   type RunLoadout,
   createDefaultStoreState,
@@ -14,9 +15,9 @@ export const LOOP_CONSTANTS = {
   INTERVAL: 220.0,
   RADIUS: 6.2,
   BASE_Y: -1.2,
-  LEAD_HALF: 14.0, // Smooth S-curve entry/exit span in X
-  FLAT_HALF: 18.0, // Terrain blend half-width around loop center
-  HELIX_HALF_Z: 0.88, // Entry at +0.88, Exit at -0.88 (1.76m clearance => zero rail self-intersection!)
+  LEAD_HALF: 14.0,
+  FLAT_HALF: 18.0,
+  HELIX_HALF_Z: 0.88,
   MIN_LOOP_SPEED: 20.5,
 } as const
 
@@ -106,6 +107,18 @@ export interface MomentumOrb {
   z?: number
 }
 
+export interface HazardObstacle {
+  id: number
+  kind: 'barrier' | 'mine'
+  x: number
+  baseY: number
+  height: number // Barrier height (1.6m) or Mine radius (0.64m)
+  moveAmp: number
+  moveSpeed: number
+  phase: number
+  onSkyRail?: boolean
+}
+
 export interface ChunkFeatures {
   chunkIndex: number
   boostPad: BoostPad | null
@@ -113,6 +126,7 @@ export interface ChunkFeatures {
   skyRail: SkyRailFeature | null
   powerups: PowerupPod[]
   orbs: MomentumOrb[]
+  hazards: HazardObstacle[]
 }
 
 export interface ActiveLoopState {
@@ -121,7 +135,7 @@ export interface ActiveLoopState {
   baseY: number
   radius: number
   helixHalfZ: number
-  theta: number // -PI/2 -> +3PI/2
+  theta: number
   entrySpeed: number
 }
 
@@ -141,8 +155,11 @@ export type GameEventType =
   | 'crest-launch'
   | 'loop-enter'
   | 'loop-clear'
+  | 'loop-fail'
   | 'sky-rail-land'
   | 'sky-rail-launch'
+  | 'hazard-hit'
+  | 'hazard-smash'
 
 export interface GameEvent {
   type: GameEventType
@@ -157,27 +174,20 @@ export interface GameEvent {
 }
 
 export interface MomentumState {
-  // Sphere center position in 3D world space
   cx: number
   cy: number
   cz: number
-  // World velocity
   vx: number
   vy: number
-  // Tangential speed when grounded or looping
   speed: number
-  // Surface parameter x when grounded
   contactX: number
   grounded: boolean
-  // Alternate path & loop tracking
   activeLoop: ActiveLoopState | null
   activeSkyRail: SkyRailFeature | null
-  // Visual pitch / roll angles & elastic bounce squash
   pitchAngle: number
   rollAngle: number
   angularVelocity: number
   bounceSquash: number
-  // Air & jump bookkeeping
   airTime: number
   peakAirHeight: number
   coyoteTimer: number
@@ -185,7 +195,7 @@ export interface MomentumState {
   hopGraceTimer: number
   wasPumping: boolean
   airJumpUsedChain: number
-  // Powerup states & charges
+  // Powerups & combat/hazard states
   airJumpCharges: number
   dashCharges: number
   dashTimer: number
@@ -194,7 +204,12 @@ export interface MomentumState {
   bounceChain: number
   magnetTimer: number
   overdriveTimer: number
-  // Scoring & session stats
+  invulnTimer: number
+  shields: number
+  maxShields: number
+  wrecked: boolean
+  elapsedTime: number
+  // Scoring & stats
   score: number
   distance: number
   combo: number
@@ -206,16 +221,17 @@ export interface MomentumState {
   orbStreakTimer: number
   powerupsCollected: number
   loopsCleared: number
-  // Collected / cleared IDs & live magnetized positions
+  hazardsSmashed: number
+  // Tracking sets
   hitBoostIds: Set<number>
   hitHoopIds: Set<number>
   hitPowerupIds: Set<number>
   hitOrbIds: Set<number>
+  hitHazardIds: Set<number>
   clearedLoopIds: Set<number>
   visitedSkyRailIds: Set<number>
   pulledOrbPositions: Map<number, { x: number; y: number }>
   pulledPowerupPositions: Map<number, { x: number; y: number }>
-  // Active run loadout (upgrades & boosters)
   loadout: RunLoadout
 }
 
@@ -240,6 +256,25 @@ const POWERUP_ROTATION: PowerupKind[] = [
 
 const DEFAULT_LOADOUT: RunLoadout = buildRunLoadout(createDefaultStoreState())
 
+// Active difficulty terrain amplitude & chunk cache key
+let activeTerrainAmp = DEFAULT_LOADOUT.difficulty.terrainAmp
+let activeDiffCacheKey = `${DEFAULT_LOADOUT.difficulty.id}:normal`
+const chunkCache = new Map<string, ChunkFeatures>()
+
+export function setActiveTerrainDifficulty(difficulty: DifficultyConfig, powerupSurge = false): void {
+  const nextKey = `${difficulty.id}:${powerupSurge ? 'surge' : 'normal'}`
+  if (activeTerrainAmp !== difficulty.terrainAmp || activeDiffCacheKey !== nextKey) {
+    activeTerrainAmp = difficulty.terrainAmp
+    activeDiffCacheKey = nextKey
+    chunkCache.clear()
+  }
+}
+
+export function getHazardCurrentY(hazard: HazardObstacle, elapsedTime: number): number {
+  if (hazard.moveAmp <= 0) return hazard.baseY
+  return hazard.baseY + Math.sin(elapsedTime * hazard.moveSpeed + hazard.phase) * hazard.moveAmp
+}
+
 const clamp01 = (v: number): number => (v <= 0 ? 0 : v >= 1 ? 1 : v)
 
 export const quinticSmoothstep = (t: number): number => {
@@ -247,9 +282,6 @@ export const quinticSmoothstep = (t: number): number => {
   return c * c * c * (c * (c * 6 - 15) + 10)
 }
 
-/**
- * Returns the LoopFeature nearest to x (if x is within reasonable proximity of a loop index >= 0).
- */
 export function getNearestLoop(x: number): LoopFeature | null {
   const idx = Math.round((x - LOOP_CONSTANTS.FIRST_X) / LOOP_CONSTANTS.INTERVAL)
   if (idx < 0) return null
@@ -290,39 +322,29 @@ export function getVisibleLoops(minX: number, maxX: number): LoopFeature[] {
   return loops
 }
 
-/**
- * Returns true if x lies strictly inside a loop's S-curve lead-in/lead-out section
- * (where the helical Loop mesh replaces the straight z=0 main track).
- */
 export function isInsideLoopSpan(x: number): boolean {
   const loop = getNearestLoop(x)
   if (!loop) return false
   return Math.abs(x - loop.centerX) < loop.leadHalf
 }
 
-/**
- * Computes the Z coordinate of the track surface at x for incoming (before loop) or outgoing (after loop) lead-ins.
- */
 export function getLoopLeadZ(x: number, loop: LoopFeature, side: 'entry' | 'exit'): number {
   if (side === 'entry') {
-    // x goes from (centerX - leadHalf) -> centerX, z goes 0 -> +helixHalfZ
     const t = clamp01((x - (loop.centerX - loop.leadHalf)) / loop.leadHalf)
     return quinticSmoothstep(t) * loop.helixHalfZ
   }
-  // x goes from centerX -> (centerX + leadHalf), z goes -helixHalfZ -> 0
   const t = clamp01((x - loop.centerX) / loop.leadHalf)
   return -(1 - quinticSmoothstep(t)) * loop.helixHalfZ
 }
 
 /**
- * C2-continuous procedural terrain height function.
- * Smoothly blends into flat loop decks around every 360° vertical loop so entry/exit tangents are exact.
+ * C2-continuous procedural terrain height function scaled by active difficulty amplitude.
  */
 export function getTerrainHeight(x: number): number {
   if (x <= BLEND_START) return 0
 
   const u = x - 4.0
-  const ampMod = 1.0 + 0.16 * Math.sin(u * 0.0085)
+  const ampMod = (1.0 + 0.16 * Math.sin(u * 0.0085)) * activeTerrainAmp
   const rawWave =
     (-2.85 * Math.sin(u * 0.095) +
       1.25 * Math.cos(u * 0.047) -
@@ -335,7 +357,6 @@ export function getTerrainHeight(x: number): number {
       ? rawWave
       : rawWave * quinticSmoothstep((x - BLEND_START) / (BLEND_END - BLEND_START))
 
-  // Smoothly flatten terrain to exact horizontal baseY across every loop deck
   const nearest = getNearestLoop(x)
   if (nearest) {
     const dist = Math.abs(x - nearest.centerX)
@@ -379,9 +400,6 @@ export function getTerrainFrame(x: number): TerrainFrame {
   return { x, y: y0, slope, curvature, tx, ty, nx, ny }
 }
 
-/**
- * Elevated Sky-Rail height & smooth curve frame (guaranteed clear of terrain below).
- */
 export function getSkyRailHeight(rail: SkyRailFeature, x: number): number {
   const local = x - rail.startX
   const wave = Math.sin(local * rail.waveFreq) * rail.waveAmp
@@ -446,32 +464,33 @@ export function findClosestTerrainFrame(cx: number, cy: number): TerrainFrame {
   return findClosestCurveFrame(cx, cy, getTerrainHeight, getTerrainFrame)
 }
 
-const chunkCacheNormal = new Map<number, ChunkFeatures>()
-const chunkCacheSurge = new Map<number, ChunkFeatures>()
-
 /**
- * Deterministically computes endless boost pads, Sky-Rail alternate paths,
- * portal hoops (main + Sky-Rail bonus), powerups, and energy orb lines (including loop rings!).
+ * Deterministically generates chunk features including difficulty-scaled Crimson Laser Barriers
+ * and floating/oscillating Plasma Mines.
  */
-export function getChunkFeatures(chunkIndex: number, powerupSurge = false): ChunkFeatures {
+export function getChunkFeatures(
+  chunkIndex: number,
+  difficulty: DifficultyConfig = DEFAULT_LOADOUT.difficulty,
+  powerupSurge = false
+): ChunkFeatures {
   if (chunkIndex < 0) {
-    return { chunkIndex, boostPad: null, hoops: [], skyRail: null, powerups: [], orbs: [] }
+    return { chunkIndex, boostPad: null, hoops: [], skyRail: null, powerups: [], orbs: [], hazards: [] }
   }
 
-  const cache = powerupSurge ? chunkCacheSurge : chunkCacheNormal
-  const cached = cache.get(chunkIndex)
+  setActiveTerrainDifficulty(difficulty, powerupSurge)
+  const key = `${activeDiffCacheKey}:${chunkIndex}`
+  const cached = chunkCache.get(key)
   if (cached) return cached
 
   const startX = chunkIndex === 0 ? 48 : chunkIndex * CHUNK_SIZE + 10
   const endX = (chunkIndex + 1) * CHUNK_SIZE - 10
   const midX = (startX + endX) * 0.5
 
-  // Check if a loop falls inside this chunk so we keep pads/Sky-Rails clear of loops
   const chunkLoops = getVisibleLoops(startX - 18, endX + 18)
   const overlapsLoop = (x: number, margin: number): boolean =>
     chunkLoops.some((lp) => Math.abs(x - lp.centerX) < lp.leadHalf + margin)
 
-  // 1. Elevated Alternate Path (Sky-Rail) — placed on chunks that have clean room away from loops!
+  // 1. Elevated Alternate Path (Sky-Rail)
   let skyRail: SkyRailFeature | null = null
   const candidateStart = chunkIndex === 0 ? 58 : startX + 14
   const candidateEnd = candidateStart + 48
@@ -480,7 +499,6 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
   )
 
   if (skyClearOfLoop) {
-    // Guarantee Sky-Rail stays well above the highest terrain point underneath
     let maxGroundUnder = -Infinity
     for (let sx = candidateStart; sx <= candidateEnd; sx += 2.0) {
       maxGroundUnder = Math.max(maxGroundUnder, getTerrainHeight(sx))
@@ -489,14 +507,14 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
       id: chunkIndex,
       startX: candidateStart,
       endX: candidateEnd,
-      baseY: Math.max(5.2, maxGroundUnder + 3.4),
+      baseY: Math.max(5.2, maxGroundUnder + 3.5),
       waveAmp: 0.72,
       waveFreq: 0.11,
       rampLift: 2.4,
     }
   }
 
-  // 2. Boost Pad on best downhill/valley stretch away from loops
+  // 2. Boost Pad
   let bestPadX: number | null = null
   let bestPadScore = -Infinity
 
@@ -521,11 +539,10 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
         }
       : null
 
-  // 3. Portal Hoops (Standard crest hoop + elevated Sky-Rail exit Super Hoop!)
+  // 3. Portal Hoops
   const hoops: PortalHoop[] = []
 
   if (skyRail) {
-    // High-altitude Sky Bonus Hoop right off the upturned launch lip of the Sky-Rail!
     const exitY = getSkyRailHeight(skyRail, skyRail.endX)
     const skyHoopX = skyRail.endX + 7.5
     hoops.push({
@@ -560,7 +577,6 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     const hoopX = bestCrestX + 6.5
     const groundBelow = getTerrainHeight(hoopX)
     const hoopY = Math.max(crestY + 2.35, groundBelow + 3.35)
-    // Avoid overlapping a Sky-Rail exit hoop
     const tooCloseToSkyHoop = hoops.some((h) => Math.hypot(h.x - hoopX, h.y - hoopY) < 6.0)
     if (!tooCloseToSkyHoop) {
       hoops.push({
@@ -572,7 +588,7 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     }
   }
 
-  // 4. Powerup Pods (main track + exclusive Sky-Rail powerup!)
+  // 4. Powerup Pods
   const powerups: PowerupPod[] = []
   let primaryX = chunkIndex === 0 ? 32 : startX + 20
   if (overlapsLoop(primaryX, 4)) primaryX = startX + 6
@@ -585,7 +601,6 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
   })
 
   if (skyRail) {
-    // High-value Sky-Rail exclusive powerup pod!
     const skyPodX = (skyRail.startX + skyRail.endX) * 0.52
     const skyPodKind = POWERUP_ROTATION[(chunkIndex + 2) % POWERUP_ROTATION.length]
     powerups.push({
@@ -618,11 +633,10 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     })
   }
 
-  // 5. Floating Energy Orbs (Main track arc + Sky-Rail golden expressway line + 360° Loop Ring!)
+  // 5. Floating Energy Orbs
   const orbs: MomentumOrb[] = []
   let orbSeq = 0
 
-  // Main ground ribbon (5 orbs)
   const orbAnchorX = chunkIndex === 0 ? 18 : startX + 6
   for (let i = 0; i < 5; i++) {
     const ox = orbAnchorX + i * 3.1
@@ -635,7 +649,6 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     })
   }
 
-  // Sky-Rail golden orb expressway (7 orbs riding right along the alternate path!)
   if (skyRail) {
     for (let i = 0; i < 7; i++) {
       const t = (i + 0.5) / 7
@@ -648,7 +661,6 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     }
   }
 
-  // 360° Loop Golden Ring Orbs (8 glittering orbs around the inside of any loop in this chunk!)
   for (const lp of chunkLoops) {
     if (lp.centerX >= chunkIndex * CHUNK_SIZE && lp.centerX < (chunkIndex + 1) * CHUNK_SIZE) {
       const orbR = lp.radius - SPHERE_CONTACT_OFFSET
@@ -668,14 +680,84 @@ export function getChunkFeatures(chunkIndex: number, powerupSurge = false): Chun
     }
   }
 
-  const result: ChunkFeatures = { chunkIndex, boostPad, hoops, skyRail, powerups, orbs }
-  cache.set(chunkIndex, result)
+  // 6. Difficulty-Scaled Hazards (Crimson Laser Rail Barriers + Floating Plasma Mines)
+  const hazards: HazardObstacle[] = []
+  let hazSeq = 0
+
+  const isHazardSafeX = (hx: number): boolean => {
+    if (hx < 48) return false
+    if (overlapsLoop(hx, 10)) return false
+    if (boostPad && Math.abs(hx - boostPad.x) < boostPad.halfLength + 6) return false
+    if (powerups.some((p) => Math.abs(hx - p.x) < 6.5)) return false
+    return true
+  }
+
+  // Ground Laser Rail Barriers
+  const barrierSlots = [startX + 26, endX - 24]
+  for (let i = 0; i < difficulty.barriersPerChunk && i < barrierSlots.length; i++) {
+    let bx = barrierSlots[i]
+    if (!isHazardSafeX(bx)) bx += 11
+    if (isHazardSafeX(bx)) {
+      hazards.push({
+        id: chunkIndex * 10 + hazSeq++,
+        kind: 'barrier',
+        x: bx,
+        baseY: getTerrainHeight(bx),
+        height: 1.55,
+        moveAmp: 0,
+        moveSpeed: 0,
+        phase: 0,
+      })
+    }
+  }
+
+  // Mid-Air Plasma Mines (hovering in flight paths; oscillating on Hypernova!)
+  const mineSlots = [startX + 42, midX + 14, endX - 10]
+  for (let i = 0; i < difficulty.minesPerChunk && i < mineSlots.length; i++) {
+    let mx = mineSlots[i]
+    if (mx < 52) mx = 56
+    if (overlapsLoop(mx, 6)) continue
+    // Keep clear of hoops so mines don't sit directly inside a portal hoop
+    if (hoops.some((h) => Math.abs(mx - h.x) < 5.0)) continue
+    const groundY = getTerrainHeight(mx)
+    const lift = 2.65 + ((chunkIndex + i) % 3) * 0.85
+    hazards.push({
+      id: chunkIndex * 10 + hazSeq++,
+      kind: 'mine',
+      x: mx,
+      baseY: groundY + lift,
+      height: 0.62,
+      moveAmp: difficulty.movingMines ? 1.15 : 0,
+      moveSpeed: 2.6 + (i % 2) * 0.7,
+      phase: chunkIndex * 1.7 + i * 2.1,
+    })
+  }
+
+  // Hypernova Sky-Rail Laser Barrier (keeps even the upper expressway tense!)
+  if (difficulty.skyRailHazards && skyRail) {
+    const sx = skyRail.startX + (skyRail.endX - skyRail.startX) * 0.72
+    hazards.push({
+      id: chunkIndex * 10 + hazSeq++,
+      kind: 'barrier',
+      x: sx,
+      baseY: getSkyRailHeight(skyRail, sx),
+      height: 1.45,
+      moveAmp: 0,
+      moveSpeed: 0,
+      phase: 0,
+      onSkyRail: true,
+    })
+  }
+
+  const result: ChunkFeatures = { chunkIndex, boostPad, hoops, skyRail, powerups, orbs, hazards }
+  chunkCache.set(key, result)
   return result
 }
 
 export function getVisibleFeatures(
   minX: number,
   maxX: number,
+  difficulty: DifficultyConfig = DEFAULT_LOADOUT.difficulty,
   powerupSurge = false
 ): {
   boostPads: BoostPad[]
@@ -684,6 +766,7 @@ export function getVisibleFeatures(
   loops: LoopFeature[]
   powerups: PowerupPod[]
   orbs: MomentumOrb[]
+  hazards: HazardObstacle[]
   checkpoints: number[]
 } {
   const startChunk = Math.max(0, Math.floor(minX / CHUNK_SIZE) - 1)
@@ -694,9 +777,10 @@ export function getVisibleFeatures(
   const skyRails: SkyRailFeature[] = []
   const powerups: PowerupPod[] = []
   const orbs: MomentumOrb[] = []
+  const hazards: HazardObstacle[] = []
 
   for (let c = startChunk; c <= endChunk; c++) {
-    const f = getChunkFeatures(c, powerupSurge)
+    const f = getChunkFeatures(c, difficulty, powerupSurge)
     if (
       f.boostPad &&
       f.boostPad.x + f.boostPad.halfLength >= minX &&
@@ -716,6 +800,9 @@ export function getVisibleFeatures(
     for (const o of f.orbs) {
       if (o.x >= minX - 4 && o.x <= maxX + 4) orbs.push(o)
     }
+    for (const haz of f.hazards) {
+      if (haz.x >= minX - 3 && haz.x <= maxX + 3) hazards.push(haz)
+    }
   }
 
   const loops = getVisibleLoops(minX, maxX)
@@ -727,22 +814,20 @@ export function getVisibleFeatures(
     checkpoints.push(cp)
   }
 
-  return { boostPads, hoops, skyRails, loops, powerups, orbs, checkpoints }
+  return { boostPads, hoops, skyRails, loops, powerups, orbs, hazards, checkpoints }
 }
 
 export function createInitialMomentumState(loadout: RunLoadout = DEFAULT_LOADOUT): MomentumState {
+  setActiveTerrainDifficulty(loadout.difficulty, loadout.activeBoosters.powerupSurge)
   const startX = 0
   const frame = getTerrainFrame(startX)
+  const diff = loadout.difficulty
   const upg = loadout.upgrades
   const boosters = loadout.activeBoosters
 
-  const startSpeed = boosters.headstartDash
-    ? PHYSICS_CONSTANTS.START_SPEED + 10.5
-    : PHYSICS_CONSTANTS.START_SPEED
-  const startTime = Math.min(
-    PHYSICS_CONSTANTS.MAX_TIME,
-    PHYSICS_CONSTANTS.INITIAL_TIME + upg.chronoBattery * 5
-  )
+  const baseStart = PHYSICS_CONSTANTS.START_SPEED * diff.speedScale
+  const startSpeed = boosters.headstartDash ? baseStart + 10.5 : baseStart
+  const startTime = Math.min(PHYSICS_CONSTANTS.MAX_TIME, diff.startTime + upg.chronoBattery * 5)
 
   return {
     cx: frame.x + frame.nx * SPHERE_CONTACT_OFFSET,
@@ -774,6 +859,11 @@ export function createInitialMomentumState(loadout: RunLoadout = DEFAULT_LOADOUT
     bounceChain: 0,
     magnetTimer: boosters.powerupSurge ? 12 + upg.fluxMagnet * 2 : 0,
     overdriveTimer: 0,
+    invulnTimer: 0,
+    shields: diff.maxShields,
+    maxShields: diff.maxShields,
+    wrecked: false,
+    elapsedTime: 0,
     score: 0,
     distance: 0,
     combo: 1,
@@ -785,10 +875,12 @@ export function createInitialMomentumState(loadout: RunLoadout = DEFAULT_LOADOUT
     orbStreakTimer: 0,
     powerupsCollected: 0,
     loopsCleared: 0,
+    hazardsSmashed: 0,
     hitBoostIds: new Set<number>(),
     hitHoopIds: new Set<number>(),
     hitPowerupIds: new Set<number>(),
     hitOrbIds: new Set<number>(),
+    hitHazardIds: new Set<number>(),
     clearedLoopIds: new Set<number>(),
     visitedSkyRailIds: new Set<number>(),
     pulledOrbPositions: new Map<number, { x: number; y: number }>(),
@@ -798,18 +890,13 @@ export function createInitialMomentumState(loadout: RunLoadout = DEFAULT_LOADOUT
 }
 
 function getScoreMultiplier(state: MomentumState): number {
-  let mult = 1.0
+  let mult = state.loadout.difficulty.scoreMultiplier
   if (state.overdriveTimer > 0) mult *= 2.0
   if (state.freezeTimer > 0) mult *= 1.25 + state.loadout.upgrades.chronoCore * 0.25
-  if (state.combo >= 5) mult *= 1.25 // Flow Fever bonus!
+  if (state.combo >= 5) mult *= 1.25
   return mult
 }
 
-/**
- * Advances the momentum physics by a single fixed timestep dt.
- * Supports 360° vertical helical loops, elevated Sky-Rail alternate paths,
- * and all 6 powerups with exact zero-clipping normal-offset contact.
- */
 export function stepMomentumPhysics(
   state: MomentumState,
   input: MomentumInput,
@@ -817,13 +904,22 @@ export function stepMomentumPhysics(
   eventsOut: GameEvent[]
 ): void {
   const C = PHYSICS_CONSTANTS
+  const diff = state.loadout.difficulty
   const upg = state.loadout.upgrades
   const powerupSurge = state.loadout.activeBoosters.powerupSurge
+  setActiveTerrainDifficulty(diff, powerupSurge)
 
+  state.elapsedTime += dt
+
+  const gravityBase = C.GRAVITY * diff.gravityScale
+  const diveGravity = C.DIVE_GRAVITY * diff.gravityScale
   const effectiveMaxSpeed =
-    C.MAX_SPEED + upg.kineticReactor * 1.6 + (state.overdriveTimer > 0 ? 5.5 : 0)
+    (C.MAX_SPEED + upg.kineticReactor * 1.6) * diff.speedScale + (state.overdriveTimer > 0 ? 5.5 : 0)
   const effectivePumpAccel =
-    C.PUMP_DOWNHILL_ACCEL * (1 + upg.kineticReactor * 0.12) * (state.overdriveTimer > 0 ? 1.35 : 1.0)
+    C.PUMP_DOWNHILL_ACCEL *
+    diff.speedScale *
+    (1 + upg.kineticReactor * 0.12) *
+    (state.overdriveTimer > 0 ? 1.35 : 1.0)
 
   // Tick timers
   if (state.hopCooldown > 0) state.hopCooldown = Math.max(0, state.hopCooldown - dt)
@@ -832,13 +928,14 @@ export function stepMomentumPhysics(
   if (state.freezeTimer > 0) state.freezeTimer = Math.max(0, state.freezeTimer - dt)
   if (state.magnetTimer > 0) state.magnetTimer = Math.max(0, state.magnetTimer - dt)
   if (state.overdriveTimer > 0) state.overdriveTimer = Math.max(0, state.overdriveTimer - dt)
+  if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt)
   if (state.bounceSquash > 0) state.bounceSquash = Math.max(0, state.bounceSquash - dt * 5.2)
   if (state.orbStreakTimer > 0) {
     state.orbStreakTimer = Math.max(0, state.orbStreakTimer - dt)
     if (state.orbStreakTimer === 0) state.orbStreak = 0
   }
 
-  // Trigger Hyper Dash (works grounded, mid-air, OR turbo-boosting inside a loop!)
+  // Trigger Hyper Dash
   if (input.dashPressed && state.dashCharges > 0 && state.dashTimer <= 0) {
     state.dashCharges -= 1
     state.dashTimer = C.DASH_DURATION + upg.dashCapacitor * 0.08
@@ -874,13 +971,10 @@ export function stepMomentumPhysics(
   const prevY = state.cy
   const isDashing = state.dashTimer > 0
 
-  // ========================================================
-  // MODE 1: INSIDE A 360° VERTICAL HELICAL LOOP!
-  // ========================================================
+  // MODE 1: INSIDE 360° VERTICAL LOOP
   if (state.activeLoop) {
     const lp = state.activeLoop
-    // Thrilling guaranteed loop velocity — holding Pump or Dash accelerates through the loop!
-    const targetMinLoopSpd = Math.max(LOOP_CONSTANTS.MIN_LOOP_SPEED, lp.entrySpeed)
+    const targetMinLoopSpd = Math.max(LOOP_CONSTANTS.MIN_LOOP_SPEED * diff.speedScale, lp.entrySpeed)
     const pumpBonus = input.pump ? 14.0 * dt : 0
     const dashBonus = isDashing ? 22.0 * dt : 0
     state.speed = Math.min(effectiveMaxSpeed + 6.0, Math.max(targetMinLoopSpd, state.speed + pumpBonus + dashBonus))
@@ -894,7 +988,6 @@ export function stepMomentumPhysics(
     const endTheta = Math.PI * 1.5
 
     if (lp.theta >= endTheta) {
-      // Completed full 360° vertical loop! Exit seamlessly onto outgoing lead-out rail!
       const overshootArc = (lp.theta - endTheta) * lp.radius
       const exitX = lp.centerX + overshootArc
       const exitFrame = getTerrainFrame(exitX)
@@ -912,7 +1005,7 @@ export function stepMomentumPhysics(
       state.activeLoop = null
       state.grounded = true
       state.contactX = exitX
-      state.speed = Math.min(effectiveMaxSpeed + 3.0, Math.max(state.speed + 3.2, 23.0))
+      state.speed = Math.min(effectiveMaxSpeed + 3.0, Math.max(state.speed + 3.2, 23.0 * diff.speedScale))
       state.cx = exitFrame.x + exitFrame.nx * SPHERE_CONTACT_OFFSET
       state.cy = exitFrame.y + exitFrame.ny * SPHERE_CONTACT_OFFSET
       state.cz = getLoopLeadZ(exitX, fullLoopDef, 'exit')
@@ -921,26 +1014,25 @@ export function stepMomentumPhysics(
       state.pitchAngle = Math.atan2(exitFrame.ty, exitFrame.tx)
       state.combo = Math.min(10, state.combo + 1)
 
+      const timeAdd = diff.id === 'cruise' ? 3 : 2
       const pts = Math.round(600 * state.combo * getScoreMultiplier(state))
       state.score += pts
-      state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + 3)
+      state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeAdd)
 
       eventsOut.push({
         type: 'loop-clear',
         x: state.cx,
         y: state.cy,
         z: state.cz,
-        text: `360° LOOP CLEAR! 🔄 ×${state.combo} +${pts} (+3s)`,
+        text: `360° LOOP CLEAR! 🔄 ×${state.combo} +${pts} (+${timeAdd}s)`,
         color: '#22d3ee',
         intensity: 1.0,
       })
     } else {
-      // Exact parametric placement on the inside surface of the 360° helix
       const cosT = Math.cos(lp.theta)
       const sinT = Math.sin(lp.theta)
       const railX = lp.centerX + cosT * lp.radius
       const railY = lp.baseY + lp.radius + sinT * lp.radius
-      // Inward normal points toward loop center
       const nx = -cosT
       const ny = -sinT
       const tx = -sinT
@@ -952,13 +1044,10 @@ export function stepMomentumPhysics(
       state.vx = state.speed * tx
       state.vy = state.speed * ty
       state.pitchAngle = Math.atan2(ty, tx)
-      // Award continuous flow points while whipping around the loop
       state.score += state.speed * dt * 1.6 * getScoreMultiplier(state)
     }
   } else if (state.grounded) {
-    // ========================================================
-    // MODE 2: GROUNDED ON MAIN TRACK OR ELEVATED SKY-RAIL
-    // ========================================================
+    // MODE 2: GROUNDED ON MAIN TRACK OR SKY-RAIL
     state.coyoteTimer = C.COYOTE_TIME
     state.airJumpUsedChain = 0
     if (state.airJumpCharges < upg.airThrusters) {
@@ -972,26 +1061,26 @@ export function stepMomentumPhysics(
       const dashTarget = effectiveMaxSpeed + 5.0
       state.speed = Math.max(state.speed, dashTarget)
     } else {
-      const effectiveGravity = input.pump ? C.DIVE_GRAVITY * 0.72 : C.GRAVITY
+      const effectiveGravity = input.pump ? diveGravity * 0.72 : gravityBase
       let accel = -effectiveGravity * frame.ty
 
       if (input.pump) {
         if (frame.ty < -0.03) {
           accel += effectivePumpAccel * (-frame.ty + 0.22)
         } else if (frame.ty > 0.05) {
-          accel -= C.PUMP_UPHILL_DRAG * frame.ty
+          // Stronger uphill brake when pumping uphill on harder difficulties
+          accel -= C.PUMP_UPHILL_DRAG * diff.gravityScale * frame.ty
         }
       }
 
-      // Sky-Rail expressway gives silky speed assist so upper paths feel electric!
       if (skyRail) {
-        accel += 4.2
+        accel += 4.2 * diff.speedScale
       }
 
       accel -= state.speed * state.speed * (skyRail ? C.GROUND_DRAG * 0.5 : C.GROUND_DRAG)
-      const minCruise = skyRail ? C.CRUISE_MIN_SPEED + 4.5 : C.CRUISE_MIN_SPEED
+      const minCruise = (skyRail ? C.CRUISE_MIN_SPEED + 4.5 : C.CRUISE_MIN_SPEED) * diff.speedScale
       if (state.speed < minCruise) {
-        accel += (minCruise - state.speed) * 4.5
+        accel += (minCruise - state.speed) * 4.0
       }
 
       state.speed = Math.min(effectiveMaxSpeed + (skyRail ? 2.0 : 0), Math.max(4.5, state.speed + accel * dt))
@@ -1001,7 +1090,6 @@ export function stepMomentumPhysics(
     const prevContactX = state.contactX
     state.contactX += ds * frame.tx
 
-    // Check if riding off the end of an elevated Sky-Rail -> EPIC SKY LAUNCH!
     if (skyRail && state.contactX >= skyRail.endX) {
       const endFrame = getSkyRailFrame(skyRail, skyRail.endX)
       state.activeSkyRail = null
@@ -1011,10 +1099,10 @@ export function stepMomentumPhysics(
       state.cx = endFrame.x + endFrame.nx * SPHERE_CONTACT_OFFSET
       state.cy = endFrame.y + endFrame.ny * SPHERE_CONTACT_OFFSET
       state.cz = 0
-      const launchSpeed = Math.min(effectiveMaxSpeed + 3.0, Math.max(state.speed + 3.2, 20.0))
+      const launchSpeed = Math.min(effectiveMaxSpeed + 3.0, Math.max(state.speed + 3.2, 20.0 * diff.speedScale))
       state.speed = launchSpeed
       state.vx = launchSpeed * endFrame.tx
-      state.vy = Math.max(launchSpeed * endFrame.ty + 3.0, 7.5)
+      state.vy = Math.max(launchSpeed * endFrame.ty + 3.0, 7.5 * Math.sqrt(diff.gravityScale))
       state.pitchAngle = Math.atan2(state.vy, state.vx)
       eventsOut.push({
         type: 'sky-rail-launch',
@@ -1025,7 +1113,6 @@ export function stepMomentumPhysics(
         intensity: 0.85,
       })
     } else if (!skyRail) {
-      // Check if entering a 360° Vertical Loop mouth!
       const nearestLoop = getNearestLoop(state.contactX)
       if (
         nearestLoop &&
@@ -1033,35 +1120,60 @@ export function stepMomentumPhysics(
         prevContactX < nearestLoop.centerX &&
         state.contactX >= nearestLoop.centerX
       ) {
-        const overshoot = state.contactX - nearestLoop.centerX
-        const initTheta = -Math.PI / 2 + overshoot / nearestLoop.radius
-        const enterSpeed = Math.max(state.speed + 2.5, LOOP_CONSTANTS.MIN_LOOP_SPEED)
-        state.speed = enterSpeed
-        state.activeLoop = {
-          loopId: nearestLoop.id,
-          centerX: nearestLoop.centerX,
-          baseY: nearestLoop.baseY,
-          radius: nearestLoop.radius,
-          helixHalfZ: nearestLoop.helixHalfZ,
-          theta: initTheta,
-          entrySpeed: enterSpeed,
+        const meetsLoopSpeed =
+          diff.minLoopEntrySpeed <= 0 ||
+          state.speed >= diff.minLoopEntrySpeed ||
+          isDashing ||
+          state.overdriveTimer > 0
+
+        if (meetsLoopSpeed) {
+          const overshoot = state.contactX - nearestLoop.centerX
+          const initTheta = -Math.PI / 2 + overshoot / nearestLoop.radius
+          const enterSpeed = Math.max(state.speed + 2.5, LOOP_CONSTANTS.MIN_LOOP_SPEED * diff.speedScale)
+          state.speed = enterSpeed
+          state.activeLoop = {
+            loopId: nearestLoop.id,
+            centerX: nearestLoop.centerX,
+            baseY: nearestLoop.baseY,
+            radius: nearestLoop.radius,
+            helixHalfZ: nearestLoop.helixHalfZ,
+            theta: initTheta,
+            entrySpeed: enterSpeed,
+          }
+          eventsOut.push({
+            type: 'loop-enter',
+            x: nearestLoop.centerX,
+            y: nearestLoop.baseY + SPHERE_CONTACT_OFFSET,
+            z: nearestLoop.helixHalfZ,
+            text: 'LOOP ENGAGED! 🔄',
+            color: '#22d3ee',
+            intensity: 0.75,
+          })
+        } else {
+          // Too slow for the loop on Turbo/Apex/Hypernova -> bypass with warning!
+          state.clearedLoopIds.add(nearestLoop.id)
+          state.speed = Math.max(6.5, state.speed * 0.84)
+          state.combo = 1
+          const nextFrame = getTerrainFrame(state.contactX)
+          state.cx = nextFrame.x + nextFrame.nx * SPHERE_CONTACT_OFFSET
+          state.cy = nextFrame.y + nextFrame.ny * SPHERE_CONTACT_OFFSET
+          state.cz = getLoopLeadZ(state.contactX, nearestLoop, 'exit')
+          state.vx = state.speed * nextFrame.tx
+          state.vy = state.speed * nextFrame.ty
+          eventsOut.push({
+            type: 'loop-fail',
+            x: nearestLoop.centerX,
+            y: nearestLoop.baseY + 1.0,
+            text: `TOO SLOW! NEED ${Math.round(diff.minLoopEntrySpeed * 4.2)} km/h`,
+            color: '#f59e0b',
+            intensity: 0.55,
+          })
         }
-        eventsOut.push({
-          type: 'loop-enter',
-          x: nearestLoop.centerX,
-          y: nearestLoop.baseY + SPHERE_CONTACT_OFFSET,
-          z: nearestLoop.helixHalfZ,
-          text: 'LOOP ENGAGED! 🔄',
-          color: '#22d3ee',
-          intensity: 0.75,
-        })
       } else {
-        // Normal grounded advance on main track
         const nextFrame = getTerrainFrame(state.contactX)
         state.cx = nextFrame.x + nextFrame.nx * SPHERE_CONTACT_OFFSET
         state.cy = nextFrame.y + nextFrame.ny * SPHERE_CONTACT_OFFSET
 
-        // Follow smooth S-curve Z when approaching or exiting a loop
         if (nearestLoop && Math.abs(state.contactX - nearestLoop.centerX) <= nearestLoop.leadHalf) {
           const cleared = state.clearedLoopIds.has(nearestLoop.id)
           if (!cleared && state.contactX <= nearestLoop.centerX) {
@@ -1082,13 +1194,14 @@ export function stepMomentumPhysics(
         state.rollAngle += state.angularVelocity * dt
 
         if (input.hopPressed && state.hopCooldown <= 0) {
+          const hopScale = Math.sqrt(diff.gravityScale)
           state.grounded = false
           state.airTime = 0
           state.peakAirHeight = 0
           state.hopCooldown = C.HOP_COOLDOWN
           state.hopGraceTimer = C.HOP_DIVE_GRACE
           state.vx += nextFrame.nx * C.HOP_IMPULSE * 0.25
-          state.vy = Math.max(state.vy, 0) + C.HOP_IMPULSE
+          state.vy = Math.max(state.vy, 0) + C.HOP_IMPULSE * hopScale
           state.cx += nextFrame.nx * 0.04
           state.cy += nextFrame.ny * 0.04
           eventsOut.push({
@@ -1099,7 +1212,7 @@ export function stepMomentumPhysics(
             intensity: 0.7,
           })
         } else if (!isDashing) {
-          const normalHoldG = input.pump ? C.DIVE_GRAVITY * 1.15 : C.GRAVITY
+          const normalHoldG = input.pump ? diveGravity * 1.15 : gravityBase
           const requiredNormalForce =
             normalHoldG * nextFrame.ny + state.speed * state.speed * nextFrame.curvature
 
@@ -1107,7 +1220,7 @@ export function stepMomentumPhysics(
             state.grounded = false
             state.airTime = 0
             state.peakAirHeight = 0
-            const crestPop = Math.min(C.CREST_LAUNCH_BONUS, (state.speed - 10.5) * 0.16)
+            const crestPop = Math.min(C.CREST_LAUNCH_BONUS, (state.speed - 10.5) * 0.16) * Math.sqrt(diff.gravityScale)
             state.vy += crestPop
             state.cx += nextFrame.nx * 0.03
             state.cy += nextFrame.ny * 0.03
@@ -1122,7 +1235,6 @@ export function stepMomentumPhysics(
         }
       }
     } else {
-      // Grounded advance along elevated Sky-Rail
       const nextFrame = getSkyRailFrame(skyRail, state.contactX)
       state.cx = nextFrame.x + nextFrame.nx * SPHERE_CONTACT_OFFSET
       state.cy = nextFrame.y + nextFrame.ny * SPHERE_CONTACT_OFFSET
@@ -1140,7 +1252,7 @@ export function stepMomentumPhysics(
         state.peakAirHeight = 0
         state.hopCooldown = C.HOP_COOLDOWN
         state.hopGraceTimer = C.HOP_DIVE_GRACE
-        state.vy = Math.max(state.vy, 0) + C.HOP_IMPULSE
+        state.vy = Math.max(state.vy, 0) + C.HOP_IMPULSE * Math.sqrt(diff.gravityScale)
         state.cy += 0.05
         eventsOut.push({
           type: 'jump',
@@ -1151,19 +1263,18 @@ export function stepMomentumPhysics(
       }
     }
   } else {
-    // ========================================================
-    // MODE 3: MID-AIR BALLISTIC FLIGHT (Can land on Sky-Rail OR Main Track!)
-    // ========================================================
+    // MODE 3: MID-AIR FLIGHT
     state.coyoteTimer = Math.max(0, state.coyoteTimer - dt)
     state.airTime += dt
     state.cz += (0 - state.cz) * Math.min(1, 8 * dt)
+    const hopScale = Math.sqrt(diff.gravityScale)
 
     if (input.hopPressed && state.hopCooldown <= 0) {
       if (state.coyoteTimer > 0) {
         state.coyoteTimer = 0
         state.hopCooldown = C.HOP_COOLDOWN
         state.hopGraceTimer = C.HOP_DIVE_GRACE
-        state.vy = Math.max(state.vy, 1.5) + C.HOP_IMPULSE * 0.85
+        state.vy = Math.max(state.vy, 1.5) + C.HOP_IMPULSE * 0.85 * hopScale
         eventsOut.push({
           type: 'jump',
           x: state.cx,
@@ -1175,7 +1286,7 @@ export function stepMomentumPhysics(
         state.airJumpUsedChain += 1
         state.hopCooldown = C.HOP_COOLDOWN
         state.hopGraceTimer = C.HOP_DIVE_GRACE
-        const thrustMult = 1 + upg.airThrusters * 0.08
+        const thrustMult = (1 + upg.airThrusters * 0.08) * hopScale
         state.vy = Math.max(state.vy * 0.25, 0) + C.AIR_JUMP_IMPULSE * thrustMult
         state.vx = Math.min(effectiveMaxSpeed + 2.0, state.vx + 1.8)
         state.speed = Math.hypot(state.vx, state.vy)
@@ -1198,8 +1309,8 @@ export function stepMomentumPhysics(
       state.vy *= Math.max(0, 1 - 6.0 * dt)
     } else {
       const canDive = input.pump && state.hopGraceTimer <= 0
-      const baseAirG = state.freezeTimer > 0 ? C.GRAVITY * C.FREEZE_GRAVITY_MULT : C.GRAVITY
-      const gravity = canDive ? C.DIVE_GRAVITY : baseAirG
+      const baseAirG = state.freezeTimer > 0 ? gravityBase * C.FREEZE_GRAVITY_MULT : gravityBase
+      const gravity = canDive ? diveGravity : baseAirG
 
       state.vy -= gravity * dt
       const vMag = Math.hypot(state.vx, state.vy)
@@ -1220,11 +1331,11 @@ export function stepMomentumPhysics(
     const targetPitch = Math.atan2(state.vy, Math.max(4.0, state.vx))
     state.pitchAngle += (targetPitch - state.pitchAngle) * Math.min(1, 10 * dt)
 
-    // 1. Check one-way landing onto an elevated Sky-Rail alternate path!
+    // 1. Sky-Rail one-way landing check
     let landedOnSkyRail = false
     const chunkIdx = Math.max(0, Math.floor(state.cx / CHUNK_SIZE))
     for (let c = Math.max(0, chunkIdx - 1); c <= chunkIdx + 1; c++) {
-      const rail = getChunkFeatures(c, powerupSurge).skyRail
+      const rail = getChunkFeatures(c, diff, powerupSurge).skyRail
       if (!rail) continue
       if (state.cx >= rail.startX - 0.3 && state.cx <= rail.endX + 0.2) {
         const prevRailY = getSkyRailHeight(rail, Math.max(rail.startX, Math.min(rail.endX, prevX)))
@@ -1253,7 +1364,7 @@ export function stepMomentumPhysics(
           state.pitchAngle = Math.atan2(closestSky.ty, closestSky.tx)
 
           const tangentSpd = state.vx * closestSky.tx + state.vy * closestSky.ty
-          state.speed = Math.min(effectiveMaxSpeed + 2.0, Math.max(tangentSpd + 2.2, 16.5))
+          state.speed = Math.min(effectiveMaxSpeed + 2.0, Math.max(tangentSpd + 2.2, 16.5 * diff.speedScale))
           state.vx = state.speed * closestSky.tx
           state.vy = state.speed * closestSky.ty
           state.angularVelocity = -state.speed / SPHERE_RADIUS
@@ -1263,14 +1374,15 @@ export function stepMomentumPhysics(
           if (!state.visitedSkyRailIds.has(rail.id)) {
             state.visitedSkyRailIds.add(rail.id)
             state.combo = Math.min(10, state.combo + 1)
+            const timeAdd = diff.id === 'cruise' ? 2 : 1
             const pts = Math.round(250 * state.combo * getScoreMultiplier(state))
             state.score += pts
-            state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + 2)
+            state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeAdd)
             eventsOut.push({
               type: 'sky-rail-land',
               x: state.cx,
               y: state.cy,
-              text: `SKY EXPRESS! ✨ +${pts} (+2s)`,
+              text: `SKY EXPRESS! ✨ +${pts} (+${timeAdd}s)`,
               color: '#f472b6',
               intensity: 0.8,
             })
@@ -1287,7 +1399,7 @@ export function stepMomentumPhysics(
       }
     }
 
-    // 2. Main ground terrain collision (exact closest point -> zero clipping!)
+    // 2. Main ground collision
     if (!landedOnSkyRail) {
       const closest = findClosestTerrainFrame(state.cx, state.cy)
       const normalDist = (state.cx - closest.x) * closest.nx + (state.cy - closest.y) * closest.ny
@@ -1322,7 +1434,7 @@ export function stepMomentumPhysics(
             state.airJumpCharges = upg.airThrusters
           }
 
-          const elasticMult = 1 + upg.elasticCore * 0.1
+          const elasticMult = (1 + upg.elasticCore * 0.1) * hopScale
           const isSecond = state.bounceChain >= 2
           const reboundUp =
             Math.max(isSecond ? 12.6 : 10.2, Math.abs(normalVel) * (isSecond ? 0.85 : 0.72)) * elasticMult
@@ -1338,7 +1450,7 @@ export function stepMomentumPhysics(
           state.cy += closest.ny * 0.05
           state.combo = Math.min(10, state.combo + 1)
 
-          const timeBonus = isSecond ? 2 : 1
+          const timeBonus = isSecond ? 1.5 : 0.75
           state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeBonus)
           const pts = Math.round((isSecond ? 300 : 160) * state.combo * getScoreMultiplier(state))
           state.score += pts
@@ -1348,8 +1460,8 @@ export function stepMomentumPhysics(
             x: closest.x,
             y: closest.y,
             text: isSecond
-              ? `DOUBLE BOUNCE! 🔮 ×${state.combo} +${pts} (+${timeBonus}s)`
-              : `SUPER BOUNCE! 🔮 +${pts} (+${timeBonus}s)`,
+              ? `DOUBLE BOUNCE! 🔮 ×${state.combo} +${pts}`
+              : `SUPER BOUNCE! 🔮 +${pts}`,
             color: '#f472b6',
             intensity: isSecond ? 1.0 : 0.8,
             chain: state.bounceChain,
@@ -1360,8 +1472,8 @@ export function stepMomentumPhysics(
           state.bounceChain = 0
 
           if (significantAir) {
-            const isDownhill = closest.slope < -0.06
-            const isSmooth = alignment > 0.72
+            const isDownhill = closest.slope < -0.07
+            const isSmooth = alignment >= diff.perfectAlignMin
 
             if (isDownhill && (input.pump || isSmooth)) {
               const energyTransfer = Math.min(incomingSpeed * 1.12, tangentSpeed + Math.abs(normalVel) * 0.55)
@@ -1369,7 +1481,7 @@ export function stepMomentumPhysics(
               state.speed = Math.min(effectiveMaxSpeed, Math.max(energyTransfer * boostMult, state.speed * 1.05))
               state.combo = Math.min(10, state.combo + 1)
 
-              const timeBonus = (input.pump ? 3 : 2) + (bigAir ? 1 : 0)
+              const timeBonus = (input.pump ? diff.perfectTimeBonus : diff.perfectTimeBonus * 0.65) + (bigAir ? 1 : 0)
               state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeBonus)
               const pts = Math.round(
                 ((input.pump ? 140 : 95) + (bigAir ? 180 : 0)) *
@@ -1379,22 +1491,25 @@ export function stepMomentumPhysics(
               )
               state.score += pts
 
+              const tStr = timeBonus >= 1 ? ` (+${timeBonus.toFixed(timeBonus % 1 ? 1 : 0)}s)` : ''
               eventsOut.push({
                 type: 'perfect-landing',
                 x: closest.x,
                 y: closest.y,
                 text: bigAir
-                  ? `BIG AIR PUMP! 🦅 ×${state.combo} +${pts} (+${timeBonus}s)`
+                  ? `BIG AIR PUMP! 🦅 ×${state.combo} +${pts}${tStr}`
                   : input.pump
-                    ? `PERFECT PUMP! ×${state.combo} +${pts} (+${timeBonus}s)`
-                    : `SMOOTH FLOW! ×${state.combo} +${pts} (+${timeBonus}s)`,
+                    ? `PERFECT PUMP! ×${state.combo} +${pts}${tStr}`
+                    : `SMOOTH FLOW! ×${state.combo} +${pts}${tStr}`,
                 color: '#34d399',
                 intensity: Math.min(1.0, 0.55 + state.combo * 0.06),
               })
-            } else if (closest.slope <= 0.12 || alignment > 0.8) {
-              state.speed = Math.min(effectiveMaxSpeed, Math.max(C.CRUISE_MIN_SPEED, tangentSpeed * 1.02))
-              const timeBonus = bigAir ? 2 : 1
-              state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeBonus)
+            } else if (closest.slope <= 0.1 && alignment > 0.78) {
+              state.speed = Math.min(effectiveMaxSpeed, Math.max(C.CRUISE_MIN_SPEED, tangentSpeed * 1.0))
+              const timeBonus = diff.cleanLandingTimeBonus + (bigAir ? 1 : 0)
+              if (timeBonus > 0) {
+                state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeBonus)
+              }
               const pts = Math.round(
                 (45 + (bigAir ? 160 : 0)) * (state.speed / 10) * getScoreMultiplier(state)
               )
@@ -1405,23 +1520,33 @@ export function stepMomentumPhysics(
                 x: closest.x,
                 y: closest.y,
                 text: bigAir
-                  ? `BIG AIR LANDING! 🦅 +${pts} (+${timeBonus}s)`
-                  : `CLEAN LANDING +${pts} (+1s)`,
+                  ? `BIG AIR LANDING! 🦅 +${pts}${timeBonus > 0 ? ` (+${timeBonus}s)` : ''}`
+                  : `CLEAN LANDING +${pts}${timeBonus > 0 ? ` (+${timeBonus}s)` : ''}`,
                 color: '#38bdf8',
                 intensity: bigAir ? 0.6 : 0.35,
               })
             } else {
-              state.speed = Math.max(C.CRUISE_MIN_SPEED, tangentSpeed * 0.84)
+              // Sloppy uphill thud — real penalty on Turbo/Apex/Hypernova!
+              state.speed = Math.max(C.CRUISE_MIN_SPEED * 0.8, tangentSpeed * diff.uphillSpeedKeep)
               if (state.overdriveTimer <= 0) {
                 state.combo = 1
+                if (diff.uphillTimePenalty > 0) {
+                  state.timeLeft = Math.max(0, state.timeLeft - diff.uphillTimePenalty)
+                }
               }
+              const penText =
+                state.overdriveTimer > 0
+                  ? 'OVERDRIVE SHIELD!'
+                  : diff.uphillTimePenalty > 0
+                    ? `UPHILL CRASH! -${diff.uphillTimePenalty}s`
+                    : 'UPHILL THUD'
               eventsOut.push({
                 type: 'rough-landing',
                 x: closest.x,
                 y: closest.y,
-                text: state.overdriveTimer > 0 ? 'OVERDRIVE SHIELD!' : 'UPHILL THUD',
-                color: state.overdriveTimer > 0 ? '#34d399' : '#f59e0b',
-                intensity: 0.45,
+                text: penText,
+                color: state.overdriveTimer > 0 ? '#34d399' : '#fb7185',
+                intensity: 0.6,
               })
             }
           } else {
@@ -1447,7 +1572,6 @@ export function stepMomentumPhysics(
     state.maxSpeedReached = currentSpeed
   }
 
-  // Distance & passive flow points
   const dx = Math.max(0, state.cx - prevX)
   state.distance = Math.max(state.distance, state.cx)
   state.score += dx * (0.6 + state.combo * 0.15) * getScoreMultiplier(state)
@@ -1459,12 +1583,12 @@ export function stepMomentumPhysics(
         ? 2.8 + upg.fluxMagnet * 1.35
         : 0
 
-  // Feature collisions in neighboring chunks
+  // Feature & Hazard Collisions
   const currentChunk = Math.max(0, Math.floor(state.cx / CHUNK_SIZE))
   for (let c = Math.max(0, currentChunk - 1); c <= currentChunk + 1; c++) {
-    const features = getChunkFeatures(c, powerupSurge)
+    const features = getChunkFeatures(c, diff, powerupSurge)
 
-    // Boost Pads (only when riding on/near main ground)
+    // Boost Pads
     if (!state.activeLoop && !state.activeSkyRail && features.boostPad && !state.hitBoostIds.has(features.boostPad.id)) {
       const pad = features.boostPad
       if (Math.abs(state.cx - pad.x) <= pad.halfLength) {
@@ -1473,7 +1597,7 @@ export function stepMomentumPhysics(
           state.hitBoostIds.add(pad.id)
           const boosted = Math.min(
             effectiveMaxSpeed + 2.0,
-            Math.max(state.speed + C.BOOST_PAD_ADD_SPEED, C.BOOST_PAD_MIN_SPEED)
+            Math.max(state.speed + C.BOOST_PAD_ADD_SPEED, C.BOOST_PAD_MIN_SPEED * diff.speedScale)
           )
           state.speed = boosted
           if (state.grounded) {
@@ -1483,14 +1607,15 @@ export function stepMomentumPhysics(
           } else {
             state.vx = Math.max(state.vx + C.BOOST_PAD_ADD_SPEED * 0.8, C.BOOST_PAD_MIN_SPEED * 0.9)
           }
-          state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + 2)
+          const timeAdd = diff.id === 'cruise' ? 2 : 1
+          state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeAdd)
           const pts = Math.round(180 * state.combo * getScoreMultiplier(state))
           state.score += pts
           eventsOut.push({
             type: 'boost-pad',
             x: pad.x,
             y: getTerrainHeight(pad.x),
-            text: `BOOST PAD! ⚡ +${pts} (+2s)`,
+            text: `BOOST PAD! ⚡ +${pts} (+${timeAdd}s)`,
             color: '#10b981',
             intensity: 0.85,
           })
@@ -1498,7 +1623,84 @@ export function stepMomentumPhysics(
       }
     }
 
-    // Gravity Portal Hoops (both standard and Sky-Rail bonus portals!)
+    // Hazards (Crimson Laser Rail Barriers & Floating/Moving Plasma Mines!)
+    if (!state.activeLoop) {
+      for (const haz of features.hazards) {
+        if (state.hitHazardIds.has(haz.id)) continue
+        let hit = false
+        const hy = getHazardCurrentY(haz, state.elapsedTime)
+
+        if (haz.kind === 'barrier') {
+          // Vertical laser gate spanning [hy, hy + haz.height] with narrow x-width
+          const dxH = Math.abs(state.cx - haz.x)
+          if (dxH <= SPHERE_RADIUS + 0.24) {
+            const sphereBottom = state.cy - SPHERE_RADIUS
+            const sphereTop = state.cy + SPHERE_RADIUS
+            if (sphereBottom <= hy + haz.height && sphereTop >= hy + 0.05) {
+              hit = true
+            }
+          }
+        } else {
+          // Circular Plasma Mine
+          const dist = Math.hypot(state.cx - haz.x, state.cy - hy)
+          if (dist <= SPHERE_RADIUS + haz.height) {
+            hit = true
+          }
+        }
+
+        if (hit) {
+          state.hitHazardIds.add(haz.id)
+          if (isDashing || state.overdriveTimer > 0) {
+            // SMASH RIGHT THROUGH HAZARDS WITH DASH OR OVERDRIVE!
+            state.hazardsSmashed += 1
+            const pts = Math.round(340 * state.combo * getScoreMultiplier(state))
+            state.score += pts
+            state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + 1)
+            eventsOut.push({
+              type: 'hazard-smash',
+              x: haz.x,
+              y: haz.kind === 'barrier' ? hy + 0.8 : hy,
+              text: `HAZARD SMASH! 💥 +${pts} (+1s)`,
+              color: '#fb923c',
+              intensity: 0.95,
+            })
+          } else if (state.invulnTimer <= 0) {
+            state.invulnTimer = 1.25
+            state.combo = 1
+            state.speed = Math.max(5.5, state.speed * diff.hazardSpeedKeep)
+            state.vx *= diff.hazardSpeedKeep
+            state.timeLeft = Math.max(0, state.timeLeft - diff.hazardTimePenalty)
+
+            let hitText =
+              haz.kind === 'barrier'
+                ? `LASER HIT! -${diff.hazardTimePenalty}s`
+                : `MINE HIT! -${diff.hazardTimePenalty}s`
+
+            if (state.maxShields > 0) {
+              state.shields = Math.max(0, state.shields - 1)
+              hitText =
+                state.shields <= 0
+                  ? '💥 HULL BREACHED!'
+                  : `🛡️ SHIELD HIT! (${state.shields}/${state.maxShields})`
+              if (state.shields <= 0) {
+                state.wrecked = true
+              }
+            }
+
+            eventsOut.push({
+              type: 'hazard-hit',
+              x: haz.x,
+              y: haz.kind === 'barrier' ? hy + 0.8 : hy,
+              text: hitText,
+              color: '#fb7185',
+              intensity: 1.0,
+            })
+          }
+        }
+      }
+    }
+
+    // Gravity Portal Hoops
     for (const hoop of features.hoops) {
       if (state.hitHoopIds.has(hoop.id)) continue
       const segDx = state.cx - prevX
@@ -1519,9 +1721,9 @@ export function stepMomentumPhysics(
         const basePts = hoop.isSkyBonus ? 650 : 450
         const pts = Math.round(basePts * state.combo * getScoreMultiplier(state))
         state.score += pts
-        const timeAdd = hoop.isSkyBonus ? 5 : 4
+        const timeAdd = hoop.isSkyBonus ? (diff.id === 'cruise' ? 5 : 3) : diff.id === 'cruise' ? 4 : 2.5
         state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + timeAdd)
-        state.vx = Math.min(effectiveMaxSpeed + 2.5, Math.max(state.vx + 4.5, 19.5))
+        state.vx = Math.min(effectiveMaxSpeed + 2.5, Math.max(state.vx + 4.5, 19.5 * diff.speedScale))
         state.vy = Math.max(state.vy, 2.2)
         state.speed = Math.hypot(state.vx, state.vy)
         eventsOut.push({
@@ -1612,7 +1814,7 @@ export function stepMomentumPhysics(
       }
     }
 
-    // Energy Orbs (including Sky-Rail & Loop Ring orbs!)
+    // Energy Orbs
     for (const orb of features.orbs) {
       if (state.hitOrbIds.has(orb.id)) continue
       const pulled = state.pulledOrbPositions.get(orb.id)
@@ -1654,11 +1856,12 @@ export function stepMomentumPhysics(
     state.lastCheckpoint = nextCheckpoint
     const pts = Math.round(250 * state.combo * getScoreMultiplier(state))
     state.score += pts
-    state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + 3)
-    let cpText = `CHECKPOINT ${nextCheckpoint}m! +${pts} (+3s)`
+    const cpTime = diff.id === 'cruise' ? 3 : 2
+    state.timeLeft = Math.min(C.MAX_TIME, state.timeLeft + cpTime)
+    let cpText = `CHECKPOINT ${nextCheckpoint}m! +${pts} (+${cpTime}s)`
     if (upg.dashCapacitor > 0 && state.dashCharges < 5) {
       state.dashCharges = Math.min(5, state.dashCharges + 1)
-      cpText = `CHECKPOINT ${nextCheckpoint}m! +3s · +1 DASH`
+      cpText = `CHECKPOINT ${nextCheckpoint}m! +${cpTime}s · +1 DASH`
     }
     eventsOut.push({
       type: 'checkpoint',

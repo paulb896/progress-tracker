@@ -10,14 +10,17 @@ import {
 } from './game/MomentumScene'
 import {
   BOOSTER_CATALOG,
+  DIFFICULTY_CATALOG,
   POWERUP_META,
   SKIN_CATALOG,
   UPGRADE_CATALOG,
   buildRunLoadout,
   calculateRunPointsReward,
+  getDifficultyConfig,
   loadMomentumStore,
   saveMomentumStore,
   type BoosterId,
+  type DifficultyId,
   type MomentumStoreState,
   type PowerupKind,
   type RunLoadout,
@@ -98,18 +101,22 @@ type GameViewProps = {
 
 function makeInitialHud(loadout: RunLoadout): HudSnapshot {
   const upg = loadout.upgrades
+  const diff = loadout.difficulty
   return {
     score: 0,
     distance: 0,
     combo: 1,
-    speed: PHYSICS_CONSTANTS.START_SPEED,
-    maxSpeedCap: PHYSICS_CONSTANTS.MAX_SPEED + upg.kineticReactor * 1.6,
-    timeLeft: PHYSICS_CONSTANTS.INITIAL_TIME + upg.chronoBattery * 5,
+    speed: PHYSICS_CONSTANTS.START_SPEED * diff.speedScale,
+    maxSpeedCap: (PHYSICS_CONSTANTS.MAX_SPEED + upg.kineticReactor * 1.6) * diff.speedScale,
+    timeLeft: diff.startTime + upg.chronoBattery * 5,
     grounded: true,
     isPumping: false,
     inLoop: false,
     onSkyRail: false,
     loopsCleared: 0,
+    shields: diff.maxShields,
+    maxShields: diff.maxShields,
+    damageFlash: false,
     orbsCollected: 0,
     powerupsCollected: 0,
     airJumpCharges: Math.max(1, upg.airThrusters),
@@ -141,19 +148,22 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
   const [hud, setHud] = useState<HudSnapshot>(() => makeInitialHud(previewLoadout))
   const [lastRunSummary, setLastRunSummary] = useState<
-    (RunSummary & { pointsEarned: number; doublePointsApplied: boolean }) | null
+    (RunSummary & {
+      pointsEarned: number
+      doublePointsApplied: boolean
+      difficultyLabel: string
+      difficultyColor: string
+      pointsMult: number
+    }) | null
   >(null)
   const [feedback, setFeedback] = useState<{ id: number; text: string; color: string } | null>(null)
 
-  const [highScore, setHighScore] = useState(() => {
-    try {
-      const saved = localStorage.getItem(HIGH_SCORE_KEY)
-      const parsed = saved ? parseInt(saved, 10) : 0
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
-    } catch {
-      return 0
-    }
-  })
+  const selectedDiffConfig = getDifficultyConfig(store.selectedDifficulty)
+  const currentDiffHighScore = store.highScoresByDifficulty[store.selectedDifficulty] ?? 0
+  const currentDiffHighScoreRef = useRef(currentDiffHighScore)
+  useEffect(() => {
+    currentDiffHighScoreRef.current = currentDiffHighScore
+  }, [currentDiffHighScore])
 
   useEffect(() => {
     saveMomentumStore(store)
@@ -163,7 +173,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
   const isPlayingRef = useRef(isPlaying)
   const isGameOverRef = useRef(isGameOver)
   const isStoreOpenRef = useRef(isStoreOpen)
-  const highScoreRef = useRef(highScore)
   const activeRunLoadoutRef = useRef(activeRunLoadout)
   const feedbackTimerRef = useRef<number | null>(null)
   const feedbackSeqRef = useRef(0)
@@ -179,10 +188,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
   useEffect(() => {
     isStoreOpenRef.current = isStoreOpen
   }, [isStoreOpen])
-
-  useEffect(() => {
-    highScoreRef.current = highScore
-  }, [highScore])
 
   useEffect(() => {
     activeRunLoadoutRef.current = activeRunLoadout
@@ -287,24 +292,47 @@ export const GameView = ({ onBack }: GameViewProps) => {
     inputRef.current.dashQueued = false
     gameAudio.stopPump()
 
-    const doublePointsApplied = activeRunLoadoutRef.current.activeBoosters.doublePoints
-    const pointsEarned =
-      calculateRunPointsReward(
-        summary.finalScore,
-        summary.orbsCollected,
-        summary.powerupsCollected,
-        doublePointsApplied
-      ) + summary.loopsCleared * (doublePointsApplied ? 120 : 60)
+    const runLoadout = activeRunLoadoutRef.current
+    const runDiff = runLoadout.difficulty
+    const doublePointsApplied = runLoadout.activeBoosters.doublePoints
+    const baseReward = calculateRunPointsReward(
+      summary.finalScore,
+      summary.orbsCollected,
+      summary.powerupsCollected,
+      doublePointsApplied,
+      runDiff.pointsMultiplier
+    )
+    const bonusExtras =
+      (summary.loopsCleared * 60 + summary.hazardsSmashed * 35) *
+      (doublePointsApplied ? 2 : 1)
+    const pointsEarned = Math.round(baseReward + bonusExtras)
 
-    setStore((prev) => ({
-      ...prev,
-      points: prev.points + pointsEarned,
-      totalPointsEarned: prev.totalPointsEarned + pointsEarned,
-    }))
+    const isNewDiffRecord = summary.finalScore > currentDiffHighScoreRef.current
 
-    setLastRunSummary({ ...summary, pointsEarned, doublePointsApplied })
+    setStore((prev) => {
+      const prevDiffBest = prev.highScoresByDifficulty[runDiff.id] ?? 0
+      return {
+        ...prev,
+        points: prev.points + pointsEarned,
+        totalPointsEarned: prev.totalPointsEarned + pointsEarned,
+        highScoresByDifficulty: {
+          ...prev.highScoresByDifficulty,
+          [runDiff.id]: Math.max(prevDiffBest, summary.finalScore),
+        },
+      }
+    })
+
+    setLastRunSummary({
+      ...summary,
+      pointsEarned,
+      doublePointsApplied,
+      difficultyLabel: runDiff.label,
+      difficultyColor: runDiff.color,
+      pointsMult: runDiff.pointsMultiplier,
+    })
     setIsPlaying(false)
     setIsGameOver(true)
+    setIsVictory(isNewDiffRecord)
     setHud((prev) => ({
       ...prev,
       score: summary.finalScore,
@@ -312,21 +340,25 @@ export const GameView = ({ onBack }: GameViewProps) => {
       orbsCollected: summary.orbsCollected,
       powerupsCollected: summary.powerupsCollected,
       loopsCleared: summary.loopsCleared,
-      timeLeft: 0,
+      timeLeft: summary.wrecked ? prev.timeLeft : 0,
       isPumping: false,
+      damageFlash: false,
     }))
 
-    if (summary.finalScore > highScoreRef.current) {
-      setIsVictory(true)
-      setHighScore(summary.finalScore)
+    if (isNewDiffRecord) {
       try {
-        localStorage.setItem(HIGH_SCORE_KEY, String(summary.finalScore))
+        const legacySaved = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10)
+        if (summary.finalScore > legacySaved) {
+          localStorage.setItem(HIGH_SCORE_KEY, String(summary.finalScore))
+        }
       } catch {
         // Ignore storage errors
       }
-    } else {
-      setIsVictory(false)
     }
+  }, [])
+
+  const handleSelectDifficulty = useCallback((diffId: DifficultyId) => {
+    setStore((prev) => ({ ...prev, selectedDifficulty: diffId }))
   }, [])
 
   const startRide = useCallback(() => {
@@ -530,21 +562,33 @@ export const GameView = ({ onBack }: GameViewProps) => {
         {/* Unified 3D Viewport + Flush Mobile/Desktop Control Dock */}
         <section
           className={`momentumStageColumn${
-            isDashing
-              ? ' is-dashing'
-              : isFrozen
-                ? ' is-frozen'
-                : isOverdrive
-                  ? ' is-overdrive'
-                  : hud.onSkyRail
-                    ? ' is-skyrail'
-                    : ''
+            hud.damageFlash
+              ? ' is-damaged'
+              : isDashing
+                ? ' is-dashing'
+                : isFrozen
+                  ? ' is-frozen'
+                  : isOverdrive
+                    ? ' is-overdrive'
+                    : hud.onSkyRail
+                      ? ' is-skyrail'
+                      : ''
           }`}
           aria-label="Chrome Sphere Momentum game viewport and controls"
         >
           <div
             id="game-canvas-container"
-            className={`game-canvas-frame${isDashing ? ' is-dashing' : isFrozen ? ' is-frozen' : isOverdrive ? ' is-overdrive' : ''}`}
+            className={`game-canvas-frame${
+              hud.damageFlash
+                ? ' is-damaged'
+                : isDashing
+                  ? ' is-dashing'
+                  : isFrozen
+                    ? ' is-frozen'
+                    : isOverdrive
+                      ? ' is-overdrive'
+                      : ''
+            }`}
             onPointerDown={handleCanvasPointerDown}
             onPointerUp={handleCanvasPointerEnd}
             onPointerCancel={handleCanvasPointerEnd}
@@ -561,11 +605,16 @@ export const GameView = ({ onBack }: GameViewProps) => {
               onGameOver={handleGameOver}
             />
 
-            {/* Top-Left Velocity, Combo & Route Indicator */}
+            {/* Top-Left Velocity, Difficulty, Combo & Route Indicator */}
             {isPlaying && (
               <div className="game-hud-glass">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span className="game-hud-label">VELOCITY</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span
+                    className="game-diff-hud-pill"
+                    style={{ '--diff-color': effectiveLoadout.difficulty.color } as React.CSSProperties}
+                  >
+                    {effectiveLoadout.difficulty.label.toUpperCase()} · {effectiveLoadout.difficulty.scoreMultiplier}×
+                  </span>
                   {hud.combo > 1 && (
                     <span className={`game-combo-badge-inline${isFever ? ' is-fever' : ''}`}>
                       {isFever ? `🔥 ×${hud.combo}` : `×${hud.combo}`}
@@ -610,9 +659,22 @@ export const GameView = ({ onBack }: GameViewProps) => {
               </div>
             )}
 
-            {/* Top-Right Orbs, Time & Score */}
+            {/* Top-Right Shields (Hypernova), Orbs, Time & Score */}
             {isPlaying && (
               <div className="game-hud-top-right">
+                {hud.maxShields > 0 && (
+                  <div className="game-shield-pill" aria-label={`Hull shields remaining: ${hud.shields} of ${hud.maxShields}`}>
+                    {Array.from({ length: hud.maxShields }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={`game-shield-pip${i >= hud.shields ? ' is-lost' : ''}`}
+                        aria-hidden="true"
+                      >
+                        🛡️
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="game-mini-pill">
                   <div className="game-mini-pill-label">Orbs</div>
                   <div className="game-mini-pill-value" style={{ color: '#fde047' }}>
@@ -737,33 +799,45 @@ export const GameView = ({ onBack }: GameViewProps) => {
                           fontWeight: 700,
                           letterSpacing: '0.14em',
                           textTransform: 'uppercase',
-                          color: isVictory ? '#34d399' : 'rgba(148, 163, 184, 0.75)',
+                          color: lastRunSummary.wrecked
+                            ? '#fb7185'
+                            : isVictory
+                              ? '#34d399'
+                              : lastRunSummary.difficultyColor,
                           marginBottom: 4,
                         }}
                       >
-                        {isVictory ? '✦ NEW RECORD ✦' : 'SESSION COMPLETE'}
+                        {lastRunSummary.wrecked
+                          ? `💥 HULL BREACHED · ${lastRunSummary.difficultyLabel.toUpperCase()}`
+                          : isVictory
+                            ? `✦ NEW ${lastRunSummary.difficultyLabel.toUpperCase()} RECORD ✦`
+                            : `${lastRunSummary.difficultyLabel.toUpperCase()} RUN COMPLETE`}
                       </div>
                       <div
                         style={{
                           fontSize: 38,
                           fontWeight: 900,
                           fontFamily: "'Share Tech Mono', monospace",
-                          color: isVictory ? '#34d399' : '#e0f2fe',
+                          color: lastRunSummary.wrecked ? '#fb7185' : isVictory ? '#34d399' : '#e0f2fe',
                           lineHeight: 1,
                           margin: '4px 0 6px',
                         }}
                       >
-                        {isVictory ? 'Hs' : 'Gp'}
+                        {lastRunSummary.wrecked ? '💥' : isVictory ? 'Hs' : 'Gp'}
                       </div>
                       <div
                         style={{
                           fontSize: 13.5,
                           fontWeight: 800,
-                          color: isVictory ? '#6ee7b7' : '#22d3ee',
+                          color: lastRunSummary.wrecked ? '#fda4af' : isVictory ? '#6ee7b7' : '#22d3ee',
                           marginBottom: 14,
                         }}
                       >
-                        {isVictory ? '🏆 NEW HIGH SCORE!' : 'RUN FINISHED'}
+                        {lastRunSummary.wrecked
+                          ? 'WRECKED — SHIELDS DEPLETED'
+                          : isVictory
+                            ? '🏆 NEW HIGH SCORE!'
+                            : 'TIME EXPIRED'}
                       </div>
 
                       <div className="game-over-stats">
@@ -776,23 +850,46 @@ export const GameView = ({ onBack }: GameViewProps) => {
                           <div className="game-over-stat-val">{lastRunSummary.finalScore}</div>
                         </div>
                         <div className="game-over-stat-box">
-                          <div className="game-hud-label">LOOPS / ORBS</div>
+                          <div className="game-hud-label">
+                            {lastRunSummary.hazardsSmashed > 0 ? 'LOOPS / SMASH' : 'LOOPS / ORBS'}
+                          </div>
                           <div className="game-over-stat-val" style={{ color: '#fde047' }}>
-                            {lastRunSummary.loopsCleared}🔄 · {lastRunSummary.orbsCollected}
+                            {lastRunSummary.hazardsSmashed > 0
+                              ? `${lastRunSummary.loopsCleared}🔄 · ${lastRunSummary.hazardsSmashed}💥`
+                              : `${lastRunSummary.loopsCleared}🔄 · ${lastRunSummary.orbsCollected}`}
                           </div>
                         </div>
                       </div>
 
                       <div className="game-reward-banner">
                         <span>
-                          ⚡ POINTS EARNED{lastRunSummary.doublePointsApplied ? ' (2× CHIP!)' : ''}
+                          ⚡ {lastRunSummary.pointsMult}× PTS{lastRunSummary.doublePointsApplied ? ' · 2× CHIP' : ''}
                         </span>
                         <span>+{lastRunSummary.pointsEarned.toLocaleString()} PTS</span>
                       </div>
                     </div>
-                    <div className="game-overlay-actions" style={{ marginTop: 16 }}>
+
+                    {/* Quick Difficulty Switcher right on Game Over */}
+                    <div className="game-diff-section" style={{ marginTop: 12, marginBottom: 4 }}>
+                      <div className="game-diff-grid">
+                        {DIFFICULTY_CATALOG.map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            className={`game-diff-btn${store.selectedDifficulty === d.id ? ' is-selected' : ''}`}
+                            style={{ '--diff-color': d.color } as React.CSSProperties}
+                            onClick={() => handleSelectDifficulty(d.id)}
+                          >
+                            <span className="game-diff-name">{d.label}</span>
+                            <span className="game-diff-mult">{d.badge}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="game-overlay-actions" style={{ marginTop: 10 }}>
                       <button type="button" className="game-btn-primary" onClick={startRide}>
-                        ↻ Ride Again
+                        ↻ Ride ({selectedDiffConfig.label})
                       </button>
                       <button type="button" className="game-btn-secondary" onClick={openStore}>
                         🛒 Store ({store.points.toLocaleString()} Pts)
@@ -803,31 +900,39 @@ export const GameView = ({ onBack }: GameViewProps) => {
                   <>
                     <div className="game-title-neon">CHROME SPHERE RIDER</div>
                     <p className="game-intro-copy">
-                      Whip through <strong>360° vertical loops</strong>, leap onto elevated magenta{' '}
-                      <strong>Sky-Rails</strong> for bonus orbs &amp; sky portals, and upgrade your chrome sphere in the
-                      Store!
+                      Whip through <strong>360° loops</strong>, jump onto magenta <strong>Sky-Rails</strong>, and smash
+                      crimson hazards with <strong>Hyper Dash</strong> or <strong>Overdrive</strong>!
                     </p>
 
-                    <div className="game-instruction-card">
-                      <div className="game-instruction-title">ROUTES &amp; CONTROLS</div>
-                      <div className="game-instruction-row">
-                        <div className="game-instruction-icon" aria-hidden="true">
-                          🔄
-                        </div>
-                        <div>
-                          <strong style={{ color: '#22d3ee' }}>360° Loops &amp; Sky-Rails</strong> — Hit loops low for
-                          speed surges, or jump high onto magenta Sky-Rails!
-                        </div>
+                    {/* Difficulty Level Selector */}
+                    <div className="game-diff-section">
+                      <div className="game-diff-grid" role="radiogroup" aria-label="Select difficulty">
+                        {DIFFICULTY_CATALOG.map((d) => {
+                          const selected = store.selectedDifficulty === d.id
+                          return (
+                            <button
+                              key={d.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              className={`game-diff-btn${selected ? ' is-selected' : ''}`}
+                              style={{ '--diff-color': d.color } as React.CSSProperties}
+                              onClick={() => handleSelectDifficulty(d.id)}
+                            >
+                              <span className="game-diff-name">{d.label}</span>
+                              <span className="game-diff-mult">{d.badge}</span>
+                            </button>
+                          )
+                        })}
                       </div>
-                      <div className="game-instruction-row">
-                        <div className="game-instruction-icon" aria-hidden="true">
-                          ⚡
-                        </div>
-                        <div>
-                          <strong style={{ color: '#f8fafc' }}>Pump / Dive</strong> (Space / ↓ / Hold) ·{' '}
-                          <strong style={{ color: '#22d3ee' }}>Air Jump</strong> (W / ↑) ·{' '}
-                          <strong style={{ color: '#fb923c' }}>Dash</strong> (Shift / E / →)
-                        </div>
+                      <div
+                        className="game-diff-tagline"
+                        style={{ '--diff-color': selectedDiffConfig.color } as React.CSSProperties}
+                      >
+                        <strong style={{ color: selectedDiffConfig.color }}>
+                          {selectedDiffConfig.label.toUpperCase()}:
+                        </strong>{' '}
+                        {selectedDiffConfig.tagline}
                       </div>
                     </div>
 
@@ -863,7 +968,7 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
                     <div className="game-overlay-actions">
                       <button type="button" className="game-btn-primary" onClick={startRide}>
-                        ▶ Begin Ride
+                        ▶ Begin {selectedDiffConfig.label}
                       </button>
                       <button type="button" className="game-btn-secondary" onClick={openStore}>
                         🛒 Store ({store.points.toLocaleString()} Pts)
@@ -968,8 +1073,10 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
           <div className="game-hud-card">
             <div className="game-hud-card-top">
-              <span style={{ fontSize: 10, fontWeight: 700, color: '#c084fc' }}>Hi · {highScore}</span>
-              <span className="game-hud-label">ARMORY &amp; ROUTES</span>
+              <span style={{ fontSize: 10, fontWeight: 700, color: selectedDiffConfig.color }}>
+                {selectedDiffConfig.label.toUpperCase()} BEST · {currentDiffHighScore}
+              </span>
+              <span className="game-hud-label">ARMORY &amp; HAZARDS</span>
             </div>
 
             <div className="game-wallet-row">
@@ -991,17 +1098,24 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
             <div className="game-route-guide">
               <div className="game-route-guide-row">
+                <span aria-hidden="true">🔴</span>
+                <span>
+                  <strong style={{ color: '#fb7185' }}>Laser Barriers &amp; Mines:</strong> Hop over, take Sky-Rails, or{' '}
+                  <strong>SMASH</strong> with Dash / Overdrive!
+                </span>
+              </div>
+              <div className="game-route-guide-row">
                 <span aria-hidden="true">🔄</span>
                 <span>
-                  <strong style={{ color: '#22d3ee' }}>360° Loops:</strong> Stay low to rocket upside-down through
-                  golden orb rings (+3s).
+                  <strong style={{ color: '#22d3ee' }}>360° Loops:</strong> Build speed on Apex/Hypernova to whip
+                  upside-down through golden orb rings.
                 </span>
               </div>
               <div className="game-route-guide-row">
                 <span aria-hidden="true">✨</span>
                 <span>
                   <strong style={{ color: '#f472b6' }}>Sky-Rails:</strong> Double-jump up onto magenta expressways
-                  for bonus powerups &amp; Sky Portals!
+                  for bonus powerups &amp; Sky Portals.
                 </span>
               </div>
             </div>

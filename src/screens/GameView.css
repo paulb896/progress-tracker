@@ -130,6 +130,17 @@
     0 0 34px rgba(244, 114, 182, 0.3);
 }
 
+.momentumStageColumn.is-damaged {
+  border-color: rgba(251, 113, 133, 0.92);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 42px rgba(251, 113, 133, 0.55);
+}
+
+.game-canvas-frame.is-damaged {
+  box-shadow: inset 0 0 54px rgba(251, 113, 133, 0.42);
+}
+
 .game-canvas-frame {
   container-type: inline-size;
   position: relative;
@@ -527,6 +538,99 @@
   font-size: 12px;
   background: rgba(6, 182, 212, 0.14);
   border: 1px solid rgba(6, 182, 212, 0.22);
+}
+
+/* Difficulty Selector Grid (Start & Game Over) */
+.game-diff-section {
+  width: 100%;
+  max-width: 480px;
+  margin-bottom: 14px;
+}
+
+.game-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 7px;
+}
+
+.game-diff-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 50px;
+  padding: 7px 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-family: 'Share Tech Mono', monospace;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+.game-diff-btn:hover:not(.is-selected) {
+  border-color: var(--diff-color, #38bdf8);
+  color: #f8fafc;
+}
+
+.game-diff-btn.is-selected {
+  background: color-mix(in srgb, var(--diff-color, #38bdf8) 22%, rgba(8, 14, 30, 0.92));
+  border-color: var(--diff-color, #38bdf8);
+  color: #ffffff;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--diff-color, #38bdf8) 38%, transparent);
+}
+
+.game-diff-name {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.game-diff-mult {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--diff-color, #38bdf8);
+}
+
+.game-diff-tagline {
+  font-size: 11px;
+  font-family: 'Share Tech Mono', monospace;
+  color: #cbd5e1;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(2, 6, 20, 0.65);
+  border: 1px solid color-mix(in srgb, var(--diff-color, #38bdf8) 35%, transparent);
+}
+
+.game-diff-hud-pill {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: color-mix(in srgb, var(--diff-color, #38bdf8) 26%, rgba(3, 7, 20, 0.85));
+  border: 1px solid var(--diff-color, #38bdf8);
+}
+
+.game-shield-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(3, 7, 20, 0.82);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.game-shield-pip.is-lost {
+  opacity: 0.22;
+  filter: grayscale(1);
 }
 
 .game-powerup-legend {
@@ -1375,6 +1479,10 @@
 
   .game-key-hint {
     display: none;
+  }
+
+  .game-diff-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

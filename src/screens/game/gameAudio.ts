@@ -395,6 +395,50 @@ class GameAudioEngine {
     })
   }
 
+  playHazardHit() {
+    const ctx = this.getReadyContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(145, now)
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.24)
+
+    gain.gain.setValueAtTime(0.11, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26)
+
+    osc.start(now)
+    osc.stop(now + 0.28)
+  }
+
+  playHazardSmash() {
+    const ctx = this.getReadyContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const freqs = [220, 440, 880]
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+
+      osc.type = 'square'
+      osc.frequency.setValueAtTime(f, now + idx * 0.015)
+      osc.frequency.exponentialRampToValueAtTime(f * 1.6, now + 0.16 + idx * 0.015)
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.015)
+      gain.gain.linearRampToValueAtTime(0.04, now + idx * 0.015 + 0.01)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18 + idx * 0.015)
+
+      osc.start(now + idx * 0.015)
+      osc.stop(now + 0.2 + idx * 0.015)
+    })
+  }
+
   playLanded(rough = false) {
     const ctx = this.getReadyContext()
     if (!ctx) return

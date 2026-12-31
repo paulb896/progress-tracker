@@ -1,3 +1,148 @@
+export type DifficultyId = 'cruise' | 'turbo' | 'apex' | 'hypernova'
+
+export interface DifficultyConfig {
+  id: DifficultyId
+  label: string
+  badge: string
+  tagline: string
+  color: string
+  startTime: number
+  timeDrainRate: number // Clock speed multiplier
+  terrainAmp: number // Hill steepness multiplier
+  speedScale: number // Base & max speed multiplier
+  gravityScale: number // Snappier gravity on harder tiers
+  perfectAlignMin: number // Landing tangent alignment threshold
+  uphillSpeedKeep: number // Speed fraction kept on bad uphill thud
+  uphillTimePenalty: number // Seconds lost on hard uphill thud
+  cleanLandingTimeBonus: number // Free seconds on non-perfect landing (0 on Hard/Insane!)
+  perfectTimeBonus: number // Seconds gained on downhill Perfect Pump
+  minLoopEntrySpeed: number // Speed needed to enter 360° loop (0 = auto-assist)
+  barriersPerChunk: number // Crimson Laser Rail Barriers per chunk
+  minesPerChunk: number // Mid-air Plasma Mines per chunk
+  movingMines: boolean // Oscillating vertical mines on Hypernova
+  skyRailHazards: boolean // Barriers on Sky-Rails on Hypernova
+  hazardTimePenalty: number // Seconds lost on hazard hit
+  hazardSpeedKeep: number // Speed fraction kept after hazard hit
+  maxShields: number // 0 = unlimited (time-only); >0 = Hull Shield lives (Hypernova = 3)
+  scoreMultiplier: number
+  pointsMultiplier: number
+}
+
+export const DIFFICULTY_CATALOG: DifficultyConfig[] = [
+  {
+    id: 'cruise',
+    label: 'Cruise',
+    badge: 'EASY · 1.0×',
+    tagline: 'No hazards · Forgiving landings & auto-loops',
+    color: '#34d399',
+    startTime: 40,
+    timeDrainRate: 1.0,
+    terrainAmp: 1.0,
+    speedScale: 1.0,
+    gravityScale: 1.0,
+    perfectAlignMin: 0.7,
+    uphillSpeedKeep: 0.84,
+    uphillTimePenalty: 0,
+    cleanLandingTimeBonus: 1,
+    perfectTimeBonus: 3,
+    minLoopEntrySpeed: 0,
+    barriersPerChunk: 0,
+    minesPerChunk: 0,
+    movingMines: false,
+    skyRailHazards: false,
+    hazardTimePenalty: 0,
+    hazardSpeedKeep: 1.0,
+    maxShields: 0,
+    scoreMultiplier: 1.0,
+    pointsMultiplier: 1.0,
+  },
+  {
+    id: 'turbo',
+    label: 'Turbo',
+    badge: 'NORMAL · 1.5×',
+    tagline: 'Laser barriers · Steeper hills & real uphill drag',
+    color: '#38bdf8',
+    startTime: 32,
+    timeDrainRate: 1.16,
+    terrainAmp: 1.16,
+    speedScale: 1.12,
+    gravityScale: 1.08,
+    perfectAlignMin: 0.77,
+    uphillSpeedKeep: 0.68,
+    uphillTimePenalty: 1.0,
+    cleanLandingTimeBonus: 0,
+    perfectTimeBonus: 2,
+    minLoopEntrySpeed: 14.0,
+    barriersPerChunk: 1,
+    minesPerChunk: 1,
+    movingMines: false,
+    skyRailHazards: false,
+    hazardTimePenalty: 3.0,
+    hazardSpeedKeep: 0.58,
+    maxShields: 0,
+    scoreMultiplier: 1.5,
+    pointsMultiplier: 1.5,
+  },
+  {
+    id: 'apex',
+    label: 'Apex',
+    badge: 'HARD · 2.2×',
+    tagline: 'Speed-gated loops · Barriers & Plasma Mines · Tight clock',
+    color: '#fb923c',
+    startTime: 26,
+    timeDrainRate: 1.35,
+    terrainAmp: 1.32,
+    speedScale: 1.22,
+    gravityScale: 1.18,
+    perfectAlignMin: 0.83,
+    uphillSpeedKeep: 0.56,
+    uphillTimePenalty: 2.0,
+    cleanLandingTimeBonus: 0,
+    perfectTimeBonus: 2,
+    minLoopEntrySpeed: 18.0,
+    barriersPerChunk: 2,
+    minesPerChunk: 2,
+    movingMines: false,
+    skyRailHazards: false,
+    hazardTimePenalty: 4.5,
+    hazardSpeedKeep: 0.48,
+    maxShields: 0,
+    scoreMultiplier: 2.2,
+    pointsMultiplier: 2.2,
+  },
+  {
+    id: 'hypernova',
+    label: 'Hypernova',
+    badge: 'INSANE · 3.2×',
+    tagline: '3 Hull Shields · Moving mines · Extreme velocity & drops',
+    color: '#fb7185',
+    startTime: 22,
+    timeDrainRate: 1.52,
+    terrainAmp: 1.44,
+    speedScale: 1.32,
+    gravityScale: 1.26,
+    perfectAlignMin: 0.87,
+    uphillSpeedKeep: 0.48,
+    uphillTimePenalty: 2.5,
+    cleanLandingTimeBonus: 0,
+    perfectTimeBonus: 1.5,
+    minLoopEntrySpeed: 21.5,
+    barriersPerChunk: 2,
+    minesPerChunk: 3,
+    movingMines: true,
+    skyRailHazards: true,
+    hazardTimePenalty: 5.0,
+    hazardSpeedKeep: 0.42,
+    maxShields: 3,
+    scoreMultiplier: 3.2,
+    pointsMultiplier: 3.2,
+  },
+]
+
+export function getDifficultyConfig(id: DifficultyId): DifficultyConfig {
+  return DIFFICULTY_CATALOG.find((d) => d.id === id) ?? DIFFICULTY_CATALOG[1]
+}
+
 export type UpgradeId =
   | 'airThrusters'
   | 'dashCapacitor'
@@ -298,6 +443,8 @@ export const SKIN_CATALOG: SkinDefinition[] = [
 export interface MomentumStoreState {
   points: number
   totalPointsEarned: number
+  selectedDifficulty: DifficultyId
+  highScoresByDifficulty: Record<DifficultyId, number>
   upgrades: Record<UpgradeId, number>
   boosters: Record<BoosterId, number>
   armedBoosters: Record<BoosterId, boolean>
@@ -306,6 +453,7 @@ export interface MomentumStoreState {
 }
 
 export interface RunLoadout {
+  difficulty: DifficultyConfig
   upgrades: Record<UpgradeId, number>
   activeBoosters: Record<BoosterId, boolean>
   skin: SkinDefinition
@@ -317,6 +465,13 @@ export function createDefaultStoreState(): MomentumStoreState {
   return {
     points: 300,
     totalPointsEarned: 300,
+    selectedDifficulty: 'turbo',
+    highScoresByDifficulty: {
+      cruise: 0,
+      turbo: 0,
+      apex: 0,
+      hypernova: 0,
+    },
     upgrades: {
       airThrusters: 0,
       dashCapacitor: 0,
@@ -381,11 +536,29 @@ export function loadMomentumStore(): MomentumStoreState {
     const equippedSkin =
       parsed.equippedSkin && unlockedSet.has(parsed.equippedSkin) ? parsed.equippedSkin : 'chrome'
 
+    const validDiffs = new Set(DIFFICULTY_CATALOG.map((d) => d.id))
+    const selectedDifficulty: DifficultyId =
+      parsed.selectedDifficulty && validDiffs.has(parsed.selectedDifficulty)
+        ? parsed.selectedDifficulty
+        : def.selectedDifficulty
+
+    const highScoresByDifficulty = { ...def.highScoresByDifficulty }
+    if (parsed.highScoresByDifficulty) {
+      for (const d of DIFFICULTY_CATALOG) {
+        const hs = Number(parsed.highScoresByDifficulty[d.id])
+        if (Number.isFinite(hs) && hs > 0) {
+          highScoresByDifficulty[d.id] = Math.floor(hs)
+        }
+      }
+    }
+
     return {
       points: Number.isFinite(Number(parsed.points)) ? Math.max(0, Math.floor(Number(parsed.points))) : 0,
       totalPointsEarned: Number.isFinite(Number(parsed.totalPointsEarned))
         ? Math.max(0, Math.floor(Number(parsed.totalPointsEarned)))
         : 0,
+      selectedDifficulty,
+      highScoresByDifficulty,
       upgrades,
       boosters,
       armedBoosters,
@@ -411,6 +584,7 @@ export function getSkinById(id: SkinId): SkinDefinition {
 
 export function buildRunLoadout(store: MomentumStoreState): RunLoadout {
   return {
+    difficulty: getDifficultyConfig(store.selectedDifficulty),
     upgrades: { ...store.upgrades },
     activeBoosters: {
       headstartDash: store.armedBoosters.headstartDash && store.boosters.headstartDash > 0,
@@ -425,8 +599,10 @@ export function calculateRunPointsReward(
   finalScore: number,
   orbsCollected: number,
   powerupsCollected: number,
-  doublePointsActive: boolean
+  doublePointsActive: boolean,
+  difficultyPointsMult = 1.0
 ): number {
   const base = Math.max(15, Math.floor(finalScore / 5)) + orbsCollected * 12 + powerupsCollected * 25
-  return doublePointsActive ? base * 2 : base
+  const scaled = Math.round(base * difficultyPointsMult)
+  return doublePointsActive ? scaled * 2 : scaled
 }

@@ -5,12 +5,18 @@ import {
   PHYSICS_CONSTANTS,
   SPHERE_RADIUS,
   createInitialMomentumState,
+  getLoopLeadZ,
+  getSkyRailFrame,
   getTerrainFrame,
   getTerrainHeight,
   getVisibleFeatures,
+  isInsideLoopSpan,
+  quinticSmoothstep,
   stepMomentumPhysics,
   type GameEvent,
+  type LoopFeature,
   type MomentumState,
+  type SkyRailFeature,
 } from './momentumEngine'
 import { POWERUP_META, type RunLoadout } from './momentumStore'
 import { gameAudio } from './gameAudio'
@@ -24,6 +30,9 @@ export interface HudSnapshot {
   timeLeft: number
   grounded: boolean
   isPumping: boolean
+  inLoop: boolean
+  onSkyRail: boolean
+  loopsCleared: number
   orbsCollected: number
   powerupsCollected: number
   airJumpCharges: number
@@ -44,6 +53,7 @@ export interface RunSummary {
   maxSpeed: number
   orbsCollected: number
   powerupsCollected: number
+  loopsCleared: number
 }
 
 export interface InputControlsRef {
@@ -69,6 +79,14 @@ const RAIL_Z = 0.34
 const RAIL_HALF_W = 0.044
 const RAIL_H = 0.11
 
+const LOOP_LEAD_SAMPLES = 24
+const LOOP_CIRCLE_SAMPLES = 72
+const LOOP_TOTAL_SAMPLES = LOOP_LEAD_SAMPLES + LOOP_CIRCLE_SAMPLES + LOOP_LEAD_SAMPLES
+const MAX_LOOPS = 2
+
+const SKY_SAMPLES = 64
+const MAX_SKY_RAILS = 2
+
 const TIE_STEP = 1.5
 const MAX_TIES = 96
 const PYLON_STEP = 14.0
@@ -76,13 +94,13 @@ const MAX_PYLONS = 14
 
 const PAD_SEGMENTS = 18
 const MAX_BOOST_PADS = 3
-const MAX_HOOPS = 3
+const MAX_HOOPS = 4
 const MAX_CHECKPOINTS = 2
-const MAX_POWERUP_PODS = 4
-const MAX_ORBS = 36
+const MAX_POWERUP_PODS = 5
+const MAX_ORBS = 48
 
-const TRAIL_POINTS = 34
-const MAX_SPARKS = 64
+const TRAIL_POINTS = 40
+const MAX_SPARKS = 72
 const MAX_SHOCKWAVES = 4
 const STAR_COUNT = 220
 
@@ -148,8 +166,9 @@ function createRailGeometry(numSamples: number): THREE.BufferGeometry {
   const vertsPerSlice = 8
   const positions = new Float32Array(numSamples * vertsPerSlice * 3)
   const normals = new Float32Array(numSamples * vertsPerSlice * 3)
-  const indices: number[] = []
+  const indices = new Uint32Array((numSamples - 1) * 4 * 6)
 
+  let ptr = 0
   for (let i = 0; i < numSamples - 1; i++) {
     const a = i * vertsPerSlice
     const b = (i + 1) * vertsPerSlice
@@ -158,38 +177,47 @@ function createRailGeometry(numSamples: number): THREE.BufferGeometry {
       const i1 = a + f * 2 + 1
       const j0 = b + f * 2
       const j1 = b + f * 2 + 1
-      indices.push(i0, j0, i1, i1, j0, j1)
+      indices[ptr++] = i0
+      indices[ptr++] = j0
+      indices[ptr++] = i1
+      indices[ptr++] = i1
+      indices[ptr++] = j0
+      indices[ptr++] = j1
     }
   }
 
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geom.setIndex(indices)
+  geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6)
   return geom
 }
 
-function updateRailGeometry(
+function updateRailGeometry3D(
   geom: THREE.BufferGeometry,
+  count: number,
   samplesX: Float32Array,
   samplesY: Float32Array,
+  samplesZ: Float32Array | null,
   samplesNx: Float32Array,
   samplesNy: Float32Array,
-  railZ: number
+  railOffsetZ: number,
+  skipMask?: Uint8Array
 ) {
   const posAttr = geom.getAttribute('position') as THREE.BufferAttribute
   const normAttr = geom.getAttribute('normal') as THREE.BufferAttribute
   const pos = posAttr.array as Float32Array
   const norm = normAttr.array as Float32Array
 
-  const zFront = railZ + RAIL_HALF_W
-  const zBack = railZ - RAIL_HALF_W
-
-  for (let i = 0; i < TRACK_SAMPLES; i++) {
+  for (let i = 0; i < count; i++) {
     const x = samplesX[i]
     const y = samplesY[i]
+    const cz = samplesZ ? samplesZ[i] : 0
     const nx = samplesNx[i]
     const ny = samplesNy[i]
+
+    const zFront = cz + railOffsetZ + RAIL_HALF_W
+    const zBack = cz + railOffsetZ - RAIL_HALF_W
 
     const bx = x - nx * RAIL_H
     const by = y - ny * RAIL_H
@@ -256,6 +284,33 @@ function updateRailGeometry(
     norm[base + 23] = 0
   }
 
+  if (skipMask && geom.index) {
+    const idxArr = geom.index.array as Uint32Array
+    const vertsPerSlice = 8
+    let ptr = 0
+    for (let i = 0; i < count - 1; i++) {
+      if (skipMask[i]) {
+        for (let k = 0; k < 24; k++) idxArr[ptr++] = 0
+      } else {
+        const a = i * vertsPerSlice
+        const b = (i + 1) * vertsPerSlice
+        for (let f = 0; f < 4; f++) {
+          const i0 = a + f * 2
+          const i1 = a + f * 2 + 1
+          const j0 = b + f * 2
+          const j1 = b + f * 2 + 1
+          idxArr[ptr++] = i0
+          idxArr[ptr++] = j0
+          idxArr[ptr++] = i1
+          idxArr[ptr++] = i1
+          idxArr[ptr++] = j0
+          idxArr[ptr++] = j1
+        }
+      }
+    }
+    geom.index.needsUpdate = true
+  }
+
   posAttr.needsUpdate = true
   normAttr.needsUpdate = true
 }
@@ -264,12 +319,18 @@ function createRibbonGeometry(numSamples: number, withColors = false): THREE.Buf
   const geom = new THREE.BufferGeometry()
   const positions = new Float32Array(numSamples * 2 * 3)
   const normals = new Float32Array(numSamples * 2 * 3)
-  const indices: number[] = []
+  const indices = new Uint32Array((numSamples - 1) * 6)
 
+  let ptr = 0
   for (let i = 0; i < numSamples - 1; i++) {
     const a = i * 2
     const b = (i + 1) * 2
-    indices.push(a, b, a + 1, a + 1, b, b + 1)
+    indices[ptr++] = a
+    indices[ptr++] = b
+    indices[ptr++] = a + 1
+    indices[ptr++] = a + 1
+    indices[ptr++] = b
+    indices[ptr++] = b + 1
   }
 
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -278,45 +339,69 @@ function createRibbonGeometry(numSamples: number, withColors = false): THREE.Buf
     const colors = new Float32Array(numSamples * 2 * 3)
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   }
-  geom.setIndex(indices)
+  geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6)
   return geom
 }
 
-function updateHorizontalRibbon(
+function updateHorizontalRibbon3D(
   geom: THREE.BufferGeometry,
+  count: number,
   samplesX: Float32Array,
   samplesY: Float32Array,
+  samplesZ: Float32Array | null,
   samplesNx: Float32Array,
   samplesNy: Float32Array,
   normalOffset: number,
-  halfWidthZ: number
+  halfWidthZ: number,
+  skipMask?: Uint8Array
 ) {
   const posAttr = geom.getAttribute('position') as THREE.BufferAttribute
   const normAttr = geom.getAttribute('normal') as THREE.BufferAttribute
   const pos = posAttr.array as Float32Array
   const norm = normAttr.array as Float32Array
 
-  for (let i = 0; i < TRACK_SAMPLES; i++) {
+  for (let i = 0; i < count; i++) {
     const x = samplesX[i] + samplesNx[i] * normalOffset
     const y = samplesY[i] + samplesNy[i] * normalOffset
+    const cz = samplesZ ? samplesZ[i] : 0
     const nx = samplesNx[i]
     const ny = samplesNy[i]
     const base = i * 6
 
     pos[base + 0] = x
     pos[base + 1] = y
-    pos[base + 2] = halfWidthZ
+    pos[base + 2] = cz + halfWidthZ
     norm[base + 0] = nx
     norm[base + 1] = ny
     norm[base + 2] = 0
 
     pos[base + 3] = x
     pos[base + 4] = y
-    pos[base + 5] = -halfWidthZ
+    pos[base + 5] = cz - halfWidthZ
     norm[base + 3] = nx
     norm[base + 4] = ny
     norm[base + 5] = 0
+  }
+
+  if (skipMask && geom.index) {
+    const idxArr = geom.index.array as Uint32Array
+    let ptr = 0
+    for (let i = 0; i < count - 1; i++) {
+      if (skipMask[i]) {
+        for (let k = 0; k < 6; k++) idxArr[ptr++] = 0
+      } else {
+        const a = i * 2
+        const b = (i + 1) * 2
+        idxArr[ptr++] = a
+        idxArr[ptr++] = b
+        idxArr[ptr++] = a + 1
+        idxArr[ptr++] = a + 1
+        idxArr[ptr++] = b
+        idxArr[ptr++] = b + 1
+      }
+    }
+    geom.index.needsUpdate = true
   }
 
   posAttr.needsUpdate = true
@@ -402,6 +487,106 @@ function updateBoostPadRibbon(geom: THREE.BufferGeometry, padX: number, halfLeng
   normAttr.needsUpdate = true
 }
 
+interface LoopMeshBundle {
+  leftRail: THREE.BufferGeometry
+  rightRail: THREE.BufferGeometry
+  deck: THREE.BufferGeometry
+  strip: THREE.BufferGeometry
+  builtLoopId: number
+}
+
+interface SkyRailMeshBundle {
+  leftRail: THREE.BufferGeometry
+  rightRail: THREE.BufferGeometry
+  deck: THREE.BufferGeometry
+  strip: THREE.BufferGeometry
+  builtRailId: number
+}
+
+function buildLoopGeometries(
+  bundle: LoopMeshBundle,
+  loop: LoopFeature,
+  sx: Float32Array,
+  sy: Float32Array,
+  sz: Float32Array,
+  snx: Float32Array,
+  sny: Float32Array
+) {
+  let idx = 0
+
+  // 1. Entry Lead-in (centerX - leadHalf -> centerX)
+  for (let i = 0; i < LOOP_LEAD_SAMPLES; i++) {
+    const t = i / (LOOP_LEAD_SAMPLES - 1)
+    const x = loop.centerX - loop.leadHalf + t * loop.leadHalf
+    const f = getTerrainFrame(x)
+    sx[idx] = f.x
+    sy[idx] = f.y
+    sz[idx] = getLoopLeadZ(x, loop, 'entry')
+    snx[idx] = f.nx
+    sny[idx] = f.ny
+    idx++
+  }
+
+  // 2. Full 360° Helical Vertical Circle (-PI/2 -> +3PI/2)
+  for (let i = 0; i < LOOP_CIRCLE_SAMPLES; i++) {
+    const p = i / (LOOP_CIRCLE_SAMPLES - 1)
+    const theta = -Math.PI / 2 + p * Math.PI * 2
+    const cosT = Math.cos(theta)
+    const sinT = Math.sin(theta)
+    sx[idx] = loop.centerX + cosT * loop.radius
+    sy[idx] = loop.baseY + loop.radius + sinT * loop.radius
+    sz[idx] = loop.helixHalfZ * (1 - 2 * quinticSmoothstep(p))
+    snx[idx] = -cosT
+    sny[idx] = -sinT
+    idx++
+  }
+
+  // 3. Exit Lead-out (centerX -> centerX + leadHalf)
+  for (let i = 0; i < LOOP_LEAD_SAMPLES; i++) {
+    const t = i / (LOOP_LEAD_SAMPLES - 1)
+    const x = loop.centerX + t * loop.leadHalf
+    const f = getTerrainFrame(x)
+    sx[idx] = f.x
+    sy[idx] = f.y
+    sz[idx] = getLoopLeadZ(x, loop, 'exit')
+    snx[idx] = f.nx
+    sny[idx] = f.ny
+    idx++
+  }
+
+  updateRailGeometry3D(bundle.leftRail, LOOP_TOTAL_SAMPLES, sx, sy, sz, snx, sny, RAIL_Z)
+  updateRailGeometry3D(bundle.rightRail, LOOP_TOTAL_SAMPLES, sx, sy, sz, snx, sny, -RAIL_Z)
+  updateHorizontalRibbon3D(bundle.deck, LOOP_TOTAL_SAMPLES, sx, sy, sz, snx, sny, -0.115, 0.32)
+  updateHorizontalRibbon3D(bundle.strip, LOOP_TOTAL_SAMPLES, sx, sy, sz, snx, sny, -0.102, 0.058)
+  bundle.builtLoopId = loop.id
+}
+
+function buildSkyRailGeometries(
+  bundle: SkyRailMeshBundle,
+  rail: SkyRailFeature,
+  sx: Float32Array,
+  sy: Float32Array,
+  snx: Float32Array,
+  sny: Float32Array
+) {
+  const span = rail.endX - rail.startX
+  for (let i = 0; i < SKY_SAMPLES; i++) {
+    const t = i / (SKY_SAMPLES - 1)
+    const x = rail.startX + t * span
+    const f = getSkyRailFrame(rail, x)
+    sx[i] = f.x
+    sy[i] = f.y
+    snx[i] = f.nx
+    sny[i] = f.ny
+  }
+
+  updateRailGeometry3D(bundle.leftRail, SKY_SAMPLES, sx, sy, null, snx, sny, RAIL_Z)
+  updateRailGeometry3D(bundle.rightRail, SKY_SAMPLES, sx, sy, null, snx, sny, -RAIL_Z)
+  updateHorizontalRibbon3D(bundle.deck, SKY_SAMPLES, sx, sy, null, snx, sny, -0.115, 0.32)
+  updateHorizontalRibbon3D(bundle.strip, SKY_SAMPLES, sx, sy, null, snx, sny, -0.102, 0.075)
+  bundle.builtRailId = rail.id
+}
+
 interface SparkParticle {
   active: boolean
   x: number
@@ -420,6 +605,7 @@ interface Shockwave {
   active: boolean
   x: number
   y: number
+  z: number
   rotX: number
   rotY: number
   age: number
@@ -439,6 +625,9 @@ function buildHudSnapshot(state: MomentumState, isPumping: boolean): HudSnapshot
     timeLeft: Math.ceil(state.timeLeft),
     grounded: state.grounded,
     isPumping,
+    inLoop: state.activeLoop !== null,
+    onSkyRail: state.activeSkyRail !== null,
+    loopsCleared: state.loopsCleared,
     orbsCollected: state.orbsCollected,
     powerupsCollected: state.powerupsCollected,
     airJumpCharges: state.airJumpCharges,
@@ -503,10 +692,16 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
   const starsRef = useRef<THREE.Points>(null)
   const bgRidgeRef = useRef<THREE.Mesh>(null)
 
+  const loopGroupRefs = useRef<(THREE.Group | null)[]>([])
+  const loopGateRefs = useRef<(THREE.Mesh | null)[]>([])
+  const skyGroupRefs = useRef<(THREE.Group | null)[]>([])
+  const skyBeaconRefs = useRef<(THREE.Group | null)[]>([])
+
   const boostPadMeshRefs = useRef<(THREE.Mesh | null)[]>([])
   const boostPadMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([])
   const hoopGroupRefs = useRef<(THREE.Group | null)[]>([])
   const hoopRingRefs = useRef<(THREE.Mesh | null)[]>([])
+  const hoopRingMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([])
   const hoopOuterRefs = useRef<(THREE.Mesh | null)[]>([])
   const hoopCoreMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([])
   const checkpointGroupRefs = useRef<(THREE.Group | null)[]>([])
@@ -528,7 +723,18 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     ny: new Float32Array(TRACK_SAMPLES),
     tx: new Float32Array(TRACK_SAMPLES),
     ty: new Float32Array(TRACK_SAMPLES),
+    skipMask: new Uint8Array(TRACK_SAMPLES - 1),
+    loopX: new Float32Array(LOOP_TOTAL_SAMPLES),
+    loopY: new Float32Array(LOOP_TOTAL_SAMPLES),
+    loopZ: new Float32Array(LOOP_TOTAL_SAMPLES),
+    loopNx: new Float32Array(LOOP_TOTAL_SAMPLES),
+    loopNy: new Float32Array(LOOP_TOTAL_SAMPLES),
+    skyX: new Float32Array(SKY_SAMPLES),
+    skyY: new Float32Array(SKY_SAMPLES),
+    skyNx: new Float32Array(SKY_SAMPLES),
+    skyNy: new Float32Array(SKY_SAMPLES),
   })
+
   const dummyObj = useMemo(() => new THREE.Object3D(), [])
   const zeroMatrix = useMemo(() => new THREE.Matrix4().makeScale(0, 0, 0), [])
   const scratchColor = useMemo(() => new THREE.Color(), [])
@@ -541,6 +747,22 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     const curtain = createRibbonGeometry(TRACK_SAMPLES, true)
     const boostPads = Array.from({ length: MAX_BOOST_PADS }, () => createRibbonGeometry(PAD_SEGMENTS))
     const trail = createRibbonGeometry(TRAIL_POINTS, true)
+
+    const loops: LoopMeshBundle[] = Array.from({ length: MAX_LOOPS }, () => ({
+      leftRail: createRailGeometry(LOOP_TOTAL_SAMPLES),
+      rightRail: createRailGeometry(LOOP_TOTAL_SAMPLES),
+      deck: createRibbonGeometry(LOOP_TOTAL_SAMPLES),
+      strip: createRibbonGeometry(LOOP_TOTAL_SAMPLES),
+      builtLoopId: -1,
+    }))
+
+    const skyRails: SkyRailMeshBundle[] = Array.from({ length: MAX_SKY_RAILS }, () => ({
+      leftRail: createRailGeometry(SKY_SAMPLES),
+      rightRail: createRailGeometry(SKY_SAMPLES),
+      deck: createRibbonGeometry(SKY_SAMPLES),
+      strip: createRibbonGeometry(SKY_SAMPLES),
+      builtRailId: -1,
+    }))
 
     const ridgeSamples = 90
     const ridge = createRibbonGeometry(ridgeSamples, true)
@@ -607,6 +829,8 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       centerStrip,
       curtain,
       boostPads,
+      loops,
+      skyRails,
       trail,
       ridge,
       starGeom,
@@ -622,14 +846,26 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       geometries.centerStrip.dispose()
       geometries.curtain.dispose()
       geometries.boostPads.forEach((g) => g.dispose())
+      geometries.loops.forEach((lp) => {
+        lp.leftRail.dispose()
+        lp.rightRail.dispose()
+        lp.deck.dispose()
+        lp.strip.dispose()
+      })
+      geometries.skyRails.forEach((sr) => {
+        sr.leftRail.dispose()
+        sr.rightRail.dispose()
+        sr.deck.dispose()
+        sr.strip.dispose()
+      })
       geometries.trail.dispose()
       geometries.ridge.dispose()
       geometries.starGeom.dispose()
     }
   }, [geometries])
 
-  const trailHistoryRef = useRef<{ x: number; y: number }[]>(
-    Array.from({ length: TRAIL_POINTS }, () => ({ x: 0, y: SPHERE_RADIUS }))
+  const trailHistoryRef = useRef<{ x: number; y: number; z: number }[]>(
+    Array.from({ length: TRAIL_POINTS }, () => ({ x: 0, y: SPHERE_RADIUS, z: 0 }))
   )
 
   const sparksPoolRef = useRef<SparkParticle[]>(
@@ -653,6 +889,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       active: false,
       x: 0,
       y: 0,
+      z: 0,
       rotX: 0,
       rotY: 0,
       age: 0,
@@ -662,7 +899,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     }))
   )
 
-  const spawnBurst = (x: number, y: number, colorHex: string, count: number, speedScale: number) => {
+  const spawnBurst = (x: number, y: number, colorHex: string, count: number, speedScale: number, z = 0) => {
     const pool = sparksPoolRef.current
     let spawned = 0
     for (let i = 0; i < pool.length && spawned < count; i++) {
@@ -671,7 +908,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         p.active = true
         p.x = x + (Math.random() - 0.5) * 0.4
         p.y = y + (Math.random() - 0.5) * 0.4
-        p.z = (Math.random() - 0.5) * 0.5
+        p.z = z + (Math.random() - 0.5) * 0.5
         const angle = Math.random() * Math.PI * 2
         const spd = (2.6 + Math.random() * 6.5) * speedScale
         p.vx = Math.cos(angle) * spd
@@ -691,7 +928,8 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     y: number,
     colorHex: string,
     orientation: 'horizontal' | 'vertical',
-    maxScale = 2.6
+    maxScale = 2.6,
+    z = 0
   ) => {
     const pool = shockwavesRef.current
     let target = pool.find((s) => !s.active)
@@ -701,6 +939,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     target.active = true
     target.x = x
     target.y = y
+    target.z = z
     target.rotX = orientation === 'horizontal' ? Math.PI / 2 : 0
     target.rotY = orientation === 'vertical' ? Math.PI / 2 : 0
     target.age = 0
@@ -726,10 +965,16 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       s.ty[i] = f.ty
     }
 
-    updateRailGeometry(geometries.leftRail, s.x, s.y, s.nx, s.ny, RAIL_Z)
-    updateRailGeometry(geometries.rightRail, s.x, s.y, s.nx, s.ny, -RAIL_Z)
-    updateHorizontalRibbon(geometries.deck, s.x, s.y, s.nx, s.ny, -0.115, 0.32)
-    updateHorizontalRibbon(geometries.centerStrip, s.x, s.y, s.nx, s.ny, -0.105, 0.042)
+    // Mask out main z=0 rails strictly inside loop lead-in/lead-out spans so the helical loop mesh connects seamlessly
+    for (let i = 0; i < TRACK_SAMPLES - 1; i++) {
+      const midX = (s.x[i] + s.x[i + 1]) * 0.5
+      s.skipMask[i] = isInsideLoopSpan(midX) ? 1 : 0
+    }
+
+    updateRailGeometry3D(geometries.leftRail, TRACK_SAMPLES, s.x, s.y, null, s.nx, s.ny, RAIL_Z, s.skipMask)
+    updateRailGeometry3D(geometries.rightRail, TRACK_SAMPLES, s.x, s.y, null, s.nx, s.ny, -RAIL_Z, s.skipMask)
+    updateHorizontalRibbon3D(geometries.deck, TRACK_SAMPLES, s.x, s.y, null, s.nx, s.ny, -0.115, 0.32, s.skipMask)
+    updateHorizontalRibbon3D(geometries.centerStrip, TRACK_SAMPLES, s.x, s.y, null, s.nx, s.ny, -0.105, 0.042, s.skipMask)
     updateTerrainCurtain(geometries.curtain, s.x, s.y, s.nx, s.ny)
 
     if (tiesRef.current) {
@@ -737,6 +982,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       const maxX = windowStart + (TRACK_SAMPLES - 1) * TRACK_STEP
       let idx = 0
       for (let tx = firstTie; tx <= maxX && idx < MAX_TIES; tx += TIE_STEP) {
+        if (isInsideLoopSpan(tx)) continue
         const f = getTerrainFrame(tx)
         dummyObj.position.set(f.x - f.nx * 0.145, f.y - f.ny * 0.145, 0)
         dummyObj.rotation.set(0, 0, Math.atan2(f.ty, f.tx))
@@ -771,7 +1017,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     }
   }
 
-  // In-place reset on runId change (zero WebGL teardown or flicker)
+  // In-place reset on runId change
   useEffect(() => {
     const fresh = createInitialMomentumState(loadoutRef.current)
     physicsRef.current = fresh
@@ -785,6 +1031,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     for (let i = 0; i < TRAIL_POINTS; i++) {
       trailHistoryRef.current[i].x = fresh.cx - i * 0.08
       trailHistoryRef.current[i].y = fresh.cy
+      trailHistoryRef.current[i].z = 0
     }
 
     for (let i = 0; i < sparksPoolRef.current.length; i++) {
@@ -838,7 +1085,6 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     const activeSkin = pState.loadout.skin
 
     if (isPlaying && !isGameOver) {
-      // Countdown timer pauses completely while Chrono Freeze is active!
       if (pState.freezeTimer <= 0) {
         pState.timeLeft = Math.max(0, pState.timeLeft - dt)
       }
@@ -851,11 +1097,11 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           maxSpeed: pState.maxSpeedReached,
           orbsCollected: pState.orbsCollected,
           powerupsCollected: pState.powerupsCollected,
+          loopsCleared: pState.loopsCleared,
         })
         return
       }
 
-      // Fixed 120Hz physics stepping
       accumulatorRef.current += dt
       const events = eventsScratchRef.current
       events.length = 0
@@ -881,7 +1127,40 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       // Event FX & Audio
       for (let i = 0; i < events.length; i++) {
         const ev = events[i]
+        const ez = ev.z ?? 0
         switch (ev.type) {
+          case 'loop-enter':
+            gameAudio.playDash()
+            spawnBurst(ev.x, ev.y, '#22d3ee', 16, 1.15, ez)
+            spawnShockwave(ev.x, ev.y, '#22d3ee', 'vertical', 2.6, ez)
+            trailFlashTimerRef.current = 0.7
+            trailFlashColorRef.current.set('#22d3ee')
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'loop-clear':
+            gameAudio.playLoopClear()
+            spawnBurst(ev.x, ev.y + 0.3, '#22d3ee', 26, 1.5, ez)
+            spawnBurst(ev.x, ev.y + 0.3, '#f472b6', 14, 1.3, ez)
+            spawnShockwave(ev.x, ev.y, '#22d3ee', 'vertical', 3.4, ez)
+            shakeRef.current = Math.max(shakeRef.current, 0.3)
+            trailFlashTimerRef.current = 1.2
+            trailFlashColorRef.current.set('#22d3ee')
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'sky-rail-land':
+            gameAudio.playSkyRail()
+            spawnBurst(ev.x, ev.y, '#f472b6', 18, 1.1)
+            spawnShockwave(ev.x, ev.y, '#f472b6', 'horizontal', 2.4)
+            trailFlashTimerRef.current = 0.85
+            trailFlashColorRef.current.set('#f472b6')
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
+          case 'sky-rail-launch':
+            gameAudio.playCrestLaunch()
+            spawnBurst(ev.x, ev.y, '#f472b6', 16, 1.2)
+            spawnShockwave(ev.x, ev.y, '#fde047', 'vertical', 2.6)
+            if (ev.text && ev.color) onFeedback(ev.text, ev.color)
+            break
           case 'perfect-landing':
             gameAudio.playPerfectLanding(pState.combo)
             spawnBurst(ev.x, ev.y + 0.3, '#34d399', 16, 1.1)
@@ -912,11 +1191,11 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
             break
           case 'portal-hoop':
             gameAudio.playPortalHoop()
-            spawnBurst(ev.x, ev.y, '#c084fc', 24, 1.45)
-            spawnShockwave(ev.x, ev.y, '#c084fc', 'vertical', 3.4)
+            spawnBurst(ev.x, ev.y, ev.color ?? '#c084fc', 24, 1.45)
+            spawnShockwave(ev.x, ev.y, ev.color ?? '#c084fc', 'vertical', 3.4)
             shakeRef.current = Math.max(shakeRef.current, 0.3)
             trailFlashTimerRef.current = 1.1
-            trailFlashColorRef.current.set('#c084fc')
+            trailFlashColorRef.current.set(ev.color ?? '#c084fc')
             if (ev.text && ev.color) onFeedback(ev.text, ev.color)
             break
           case 'checkpoint':
@@ -926,7 +1205,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
             break
           case 'jump':
             gameAudio.playJump()
-            spawnBurst(ev.x, ev.y - SPHERE_RADIUS * 0.5, '#22d3ee', 8, 0.7)
+            spawnBurst(ev.x, ev.y - SPHERE_RADIUS * 0.5, '#22d3ee', 8, 0.7, ez)
             break
           case 'double-jump':
             gameAudio.playDoubleJump(ev.chain ?? 1)
@@ -938,8 +1217,8 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
             break
           case 'dash':
             gameAudio.playDash()
-            spawnBurst(ev.x - 0.5, ev.y, '#fb923c', 22, 1.5)
-            spawnShockwave(ev.x, ev.y, '#fb923c', 'vertical', 3.0)
+            spawnBurst(ev.x - 0.5, ev.y, '#fb923c', 22, 1.5, ez)
+            spawnShockwave(ev.x, ev.y, '#fb923c', 'vertical', 3.0, ez)
             shakeRef.current = Math.max(shakeRef.current, 0.28)
             trailFlashTimerRef.current = 1.0
             trailFlashColorRef.current.set('#fb923c')
@@ -968,22 +1247,26 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
             break
           case 'orb-pickup':
             gameAudio.playOrbPickup(ev.chain ?? 0)
-            spawnBurst(ev.x, ev.y, '#fbbf24', 5, 0.55)
+            spawnBurst(ev.x, ev.y, '#fbbf24', 5, 0.55, ez)
             break
           case 'crest-launch':
             gameAudio.playCrestLaunch()
-            spawnBurst(ev.x, ev.y - SPHERE_RADIUS * 0.5, '#38bdf8', 7, 0.65)
+            spawnBurst(ev.x, ev.y - SPHERE_RADIUS * 0.5, '#38bdf8', 7, 0.65, ez)
             break
         }
       }
 
-      // Emit subtle frost or dash trail sparks while active
-      if (pState.dashTimer > 0 && Math.random() < 0.65) {
-        spawnBurst(pState.cx - 0.6, pState.cy, '#fb923c', 2, 0.6)
+      // Ambient trail sparks during Loop, Dash, Freeze, Overdrive, or Sky-Rail
+      if (pState.activeLoop && Math.random() < 0.55) {
+        spawnBurst(pState.cx, pState.cy, '#22d3ee', 1, 0.5, pState.cz)
+      } else if (pState.dashTimer > 0 && Math.random() < 0.65) {
+        spawnBurst(pState.cx - 0.6, pState.cy, '#fb923c', 2, 0.6, pState.cz)
+      } else if (pState.activeSkyRail && Math.random() < 0.35) {
+        spawnBurst(pState.cx, pState.cy - 0.4, '#f472b6', 1, 0.4)
       } else if (pState.freezeTimer > 0 && Math.random() < 0.3) {
-        spawnBurst(pState.cx, pState.cy + 0.2, '#67e8f9', 1, 0.35)
+        spawnBurst(pState.cx, pState.cy + 0.2, '#67e8f9', 1, 0.35, pState.cz)
       } else if (pState.overdriveTimer > 0 && Math.random() < 0.35) {
-        spawnBurst(pState.cx - 0.4, pState.cy, '#34d399', 1, 0.45)
+        spawnBurst(pState.cx - 0.4, pState.cy, '#34d399', 1, 0.45, pState.cz)
       }
 
       if (inputRef.current.pump) {
@@ -997,9 +1280,11 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       for (let i = history.length - 1; i > 0; i--) {
         history[i].x = history[i - 1].x
         history[i].y = history[i - 1].y
+        history[i].z = history[i - 1].z
       }
       history[0].x = pState.cx
       history[0].y = pState.cy
+      history[0].z = pState.cz
 
       hudTimerRef.current += dt
       if (hudTimerRef.current >= 0.065) {
@@ -1010,9 +1295,9 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       pState.rollAngle -= dt * 1.1
     }
 
-    // Update chrome sphere transforms, elastic bounce squash & skin materials
+    // Update chrome sphere transforms, squash & skin
     if (sphereGroupRef.current) {
-      sphereGroupRef.current.position.set(pState.cx, pState.cy, 0)
+      sphereGroupRef.current.position.set(pState.cx, pState.cy, pState.cz)
       sphereGroupRef.current.rotation.z = pState.pitchAngle
       const sq = pState.bounceSquash
       const dashStretch = pState.dashTimer > 0 ? 0.14 : 0
@@ -1038,13 +1323,15 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         const ringHex =
           pState.dashTimer > 0
             ? '#fb923c'
-            : pState.overdriveTimer > 0
-              ? '#34d399'
-              : pState.freezeTimer > 0
-                ? '#67e8f9'
-                : inputRef.current.pump
-                  ? '#34d399'
-                  : activeSkin.ringPrimary
+            : pState.activeSkyRail
+              ? '#f472b6'
+              : pState.overdriveTimer > 0
+                ? '#34d399'
+                : pState.freezeTimer > 0
+                  ? '#67e8f9'
+                  : inputRef.current.pump
+                    ? '#34d399'
+                    : activeSkin.ringPrimary
         scratchColor.set(ringHex)
       }
       sphereHaloMatRef.current.color.lerp(scratchColor, Math.min(1, dt * 10))
@@ -1059,7 +1346,6 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
-    // Active powerup outer halo aura around sphere
     if (auraRingRef.current && auraRingMatRef.current) {
       const auraColor =
         pState.dashTimer > 0
@@ -1070,7 +1356,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
               ? '#67e8f9'
               : pState.magnetTimer > 0
                 ? '#a855f7'
-                : pState.bounceCharges > 0
+                : pState.bounceCharges > 0 || pState.activeSkyRail
                   ? '#f472b6'
                   : null
 
@@ -1086,39 +1372,58 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
-    // Follow point light
     if (followLightRef.current) {
-      followLightRef.current.position.set(pState.cx - 1.4, pState.cy + 2.8, 3.2)
+      followLightRef.current.position.set(pState.cx - 1.4, pState.cy + 2.8, pState.cz + 3.2)
       const lightColor =
         pState.dashTimer > 0
           ? '#fb923c'
-          : pState.freezeTimer > 0
-            ? '#67e8f9'
-            : pState.overdriveTimer > 0 || inputRef.current.pump
-              ? '#34d399'
-              : activeSkin.ringPrimary
+          : pState.activeSkyRail
+            ? '#f472b6'
+            : pState.freezeTimer > 0
+              ? '#67e8f9'
+              : pState.overdriveTimer > 0 || inputRef.current.pump
+                ? '#34d399'
+                : activeSkin.ringPrimary
       followLightRef.current.color.set(lightColor)
     }
 
-    // Smooth frame-rate-independent camera
-    const speedExcess = Math.max(0, pState.speed - 9.0)
-    const lookAheadX = 4.4 + speedExcess * 0.25 + (pState.dashTimer > 0 ? 1.8 : 0)
-    const upcomingGroundY = getTerrainHeight(pState.cx + 7.5)
-    const groundBelowY = getTerrainHeight(pState.cx)
-    const altitude = Math.max(0, pState.cy - groundBelowY - SPHERE_RADIUS)
-
-    const targetCamX = pState.cx + lookAheadX
-    const targetCamY = THREE.MathUtils.lerp(pState.cy, upcomingGroundY + 1.5, altitude > 1.2 ? 0.32 : 0.15) + 1.85
-    const targetCamZ = 16.5 + speedExcess * 0.32 + Math.min(5.0, altitude * 0.7) + (pState.dashTimer > 0 ? 1.4 : 0)
-    const targetLookX = pState.cx + lookAheadX * 0.92
-    const targetLookY = THREE.MathUtils.lerp(pState.cy, upcomingGroundY + 0.5, altitude > 1.2 ? 0.4 : 0.2) + 0.1
-
+    // Cinematic Frame-Rate-Independent Camera (Special framing for 360° Loops & Elevated Sky-Rails!)
     const cb = camBaseRef.current
-    cb.x = damp(cb.x, targetCamX, 9.0, dt)
-    cb.y = damp(cb.y, targetCamY, 5.5, dt)
-    cb.z = damp(cb.z, targetCamZ, 3.8, dt)
-    cb.lookX = damp(cb.lookX, targetLookX, 10.0, dt)
-    cb.lookY = damp(cb.lookY, targetLookY, 6.0, dt)
+    if (pState.activeLoop) {
+      const lp = pState.activeLoop
+      const targetX = lp.centerX + 1.8
+      const targetY = lp.baseY + lp.radius + 0.4
+      const targetZ = 22.8
+      cb.x = damp(cb.x, targetX, 5.2, dt)
+      cb.y = damp(cb.y, targetY, 5.2, dt)
+      cb.z = damp(cb.z, targetZ, 4.5, dt)
+      cb.lookX = damp(cb.lookX, lp.centerX + 1.2, 6.0, dt)
+      cb.lookY = damp(cb.lookY, lp.baseY + lp.radius, 6.0, dt)
+    } else {
+      const speedExcess = Math.max(0, pState.speed - 9.0)
+      const lookAheadX = 4.5 + speedExcess * 0.25 + (pState.dashTimer > 0 ? 1.8 : 0)
+      const upcomingGroundY = getTerrainHeight(pState.cx + 7.5)
+      const groundBelowY = getTerrainHeight(pState.cx)
+      const altitude = Math.max(0, pState.cy - groundBelowY - SPHERE_RADIUS)
+
+      const targetCamX = pState.cx + lookAheadX
+      const skyBias = pState.activeSkyRail ? 0.12 : altitude > 1.2 ? 0.3 : 0.15
+      const targetCamY = THREE.MathUtils.lerp(pState.cy, upcomingGroundY + 1.5, skyBias) + 1.9
+      const targetCamZ =
+        16.8 +
+        speedExcess * 0.32 +
+        Math.min(5.2, altitude * 0.62) +
+        (pState.dashTimer > 0 ? 1.4 : 0) +
+        (pState.activeSkyRail ? 1.6 : 0)
+      const targetLookX = pState.cx + lookAheadX * 0.92
+      const targetLookY = THREE.MathUtils.lerp(pState.cy, upcomingGroundY + 0.5, skyBias) + 0.1
+
+      cb.x = damp(cb.x, targetCamX, 9.0, dt)
+      cb.y = damp(cb.y, targetCamY, 5.5, dt)
+      cb.z = damp(cb.z, targetCamZ, 3.8, dt)
+      cb.lookX = damp(cb.lookX, targetLookX, 10.0, dt)
+      cb.lookY = damp(cb.lookY, targetLookY, 6.0, dt)
+    }
 
     shakeRef.current *= Math.exp(-12.0 * dt)
     const shakeX = shakeRef.current > 0.004 ? (Math.random() - 0.5) * shakeRef.current : 0
@@ -1129,9 +1434,54 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
 
     refreshTrackMeshes(cb.x)
 
-    // Update visible procedural features (Boost Pads, Hoops, Powerup Pods, Orbs, Checkpoints)
-    const visible = getVisibleFeatures(cb.x - 42, cb.x + 88, pState.loadout.activeBoosters.powerupSurge)
+    // Update all visible procedural features (Loops, Sky-Rails, Pads, Hoops, Powerups, Orbs, Checkpoints)
+    const visible = getVisibleFeatures(cb.x - 44, cb.x + 92, pState.loadout.activeBoosters.powerupSurge)
+    const s = samplesRef.current
 
+    // 1. Pooled 360° Helical Loops
+    for (let i = 0; i < MAX_LOOPS; i++) {
+      const group = loopGroupRefs.current[i]
+      const gate = loopGateRefs.current[i]
+      const bundle = geometries.loops[i]
+      if (!group) continue
+      const loop = visible.loops[i]
+      if (loop) {
+        group.visible = true
+        if (bundle.builtLoopId !== loop.id) {
+          buildLoopGeometries(bundle, loop, s.loopX, s.loopY, s.loopZ, s.loopNx, s.loopNy)
+        }
+        if (gate) {
+          gate.position.set(loop.centerX - loop.leadHalf * 0.45, loop.baseY + 1.5, loop.helixHalfZ * 0.55)
+          gate.rotation.x = elapsedRef.current * 1.4
+        }
+      } else {
+        group.visible = false
+      }
+    }
+
+    // 2. Pooled Elevated Sky-Rails (Alternate High-Altitude Paths!)
+    for (let i = 0; i < MAX_SKY_RAILS; i++) {
+      const group = skyGroupRefs.current[i]
+      const beacon = skyBeaconRefs.current[i]
+      const bundle = geometries.skyRails[i]
+      if (!group) continue
+      const rail = visible.skyRails[i]
+      if (rail) {
+        group.visible = true
+        if (bundle.builtRailId !== rail.id) {
+          buildSkyRailGeometries(bundle, rail, s.skyX, s.skyY, s.skyNx, s.skyNy)
+        }
+        if (beacon) {
+          const entryY = getSkyRailFrame(rail, rail.startX).y
+          const pulseY = Math.sin(elapsedRef.current * 5.0 + rail.id) * 0.25
+          beacon.position.set(rail.startX - 1.2, entryY + 1.15 + pulseY, 0)
+        }
+      } else {
+        group.visible = false
+      }
+    }
+
+    // 3. Boost Pads
     for (let i = 0; i < MAX_BOOST_PADS; i++) {
       const mesh = boostPadMeshRefs.current[i]
       const mat = boostPadMatRefs.current[i]
@@ -1150,9 +1500,11 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
+    // 4. Gravity Portal Hoops (Standard violet + Sky-Rail bonus pink-gold!)
     for (let i = 0; i < MAX_HOOPS; i++) {
       const group = hoopGroupRefs.current[i]
       const ring = hoopRingRefs.current[i]
+      const ringMat = hoopRingMatRefs.current[i]
       const outer = hoopOuterRefs.current[i]
       const coreMat = hoopCoreMatRefs.current[i]
       if (!group) continue
@@ -1162,13 +1514,17 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         const hit = pState.hitHoopIds.has(hoop.id)
         const bob = Math.sin(elapsedRef.current * 2.4 + hoop.id) * 0.14
         group.position.set(hoop.x, hoop.y + bob, 0)
-        const nextScale = damp(group.scale.x, hit ? 1.38 : 1.0, 8, dt)
+        const nextScale = damp(group.scale.x, hit ? 1.38 : hoop.isSkyBonus ? 1.12 : 1.0, 8, dt)
         group.scale.setScalar(nextScale)
         if (ring) ring.rotation.x = elapsedRef.current * (hit ? 4.5 : 1.2)
         if (outer) outer.rotation.x = -elapsedRef.current * 0.9
+        if (ringMat) {
+          ringMat.color.set(hoop.isSkyBonus ? '#f9a8d4' : '#d8b4fe')
+          ringMat.emissive.set(hoop.isSkyBonus ? '#ec4899' : '#a855f7')
+        }
         if (coreMat) {
           coreMat.opacity = hit ? 0.04 : 0.16 + 0.06 * Math.sin(elapsedRef.current * 4.5 + hoop.id)
-          coreMat.color.set(hit ? '#34d399' : '#d8b4fe')
+          coreMat.color.set(hit ? '#34d399' : hoop.isSkyBonus ? '#fbcfe8' : '#d8b4fe')
         }
       } else {
         group.visible = false
@@ -1176,7 +1532,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
-    // Powerup Pods
+    // 5. Powerup Pods
     let podSlot = 0
     for (let i = 0; i < visible.powerups.length && podSlot < MAX_POWERUP_PODS; i++) {
       const pod = visible.powerups[i]
@@ -1209,7 +1565,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       if (g) g.visible = false
     }
 
-    // Energy Orbs InstancedMesh
+    // 6. Energy Orbs (Main Track + Sky-Rails + 360° Loop Rings!)
     if (orbsRef.current) {
       let orbIdx = 0
       for (let i = 0; i < visible.orbs.length && orbIdx < MAX_ORBS; i++) {
@@ -1217,8 +1573,9 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         if (pState.hitOrbIds.has(orb.id)) continue
         const pulled = pState.pulledOrbPositions.get(orb.id)
         const ox = pulled ? pulled.x : orb.x
-        const oy = (pulled ? pulled.y : orb.y) + Math.sin(elapsedRef.current * 4.2 + orb.id * 0.6) * 0.14
-        dummyObj.position.set(ox, oy, 0)
+        const oy = (pulled ? pulled.y : orb.y) + Math.sin(elapsedRef.current * 4.2 + orb.id * 0.6) * 0.12
+        const oz = pulled ? 0 : orb.z ?? 0
+        dummyObj.position.set(ox, oy, oz)
         dummyObj.rotation.set(elapsedRef.current * 1.6, elapsedRef.current * 2.8 + orb.id, 0)
         const sc = 0.28 + 0.04 * Math.sin(elapsedRef.current * 6 + orb.id)
         dummyObj.scale.setScalar(sc)
@@ -1232,11 +1589,12 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       orbsRef.current.instanceMatrix.needsUpdate = true
     }
 
+    // 7. Checkpoint Arches
     for (let i = 0; i < MAX_CHECKPOINTS; i++) {
       const group = checkpointGroupRefs.current[i]
       if (!group) continue
       const cpX = visible.checkpoints[i]
-      if (cpX !== undefined) {
+      if (cpX !== undefined && !isInsideLoopSpan(cpX)) {
         group.visible = true
         group.position.set(cpX, getTerrainHeight(cpX), 0)
       } else {
@@ -1244,12 +1602,14 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
-    // Update speed ribbon trail
+    // 3D Energy Ribbon Trail (draws a full glowing loop halo when whipping around a 360° loop!)
     trailFlashTimerRef.current = Math.max(0, trailFlashTimerRef.current - dt)
     if (trailFlashTimerRef.current > 0) {
       scratchColor.copy(trailFlashColorRef.current)
     } else if (pState.dashTimer > 0) {
       scratchColor.set('#fb923c')
+    } else if (pState.activeSkyRail) {
+      scratchColor.set('#f472b6')
     } else if (pState.overdriveTimer > 0) {
       scratchColor.set('#34d399')
     } else if (pState.freezeTimer > 0) {
@@ -1267,20 +1627,34 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     const trailCol = (geometries.trail.getAttribute('color') as THREE.BufferAttribute).array as Float32Array
     const history = trailHistoryRef.current
     const speedFactor = THREE.MathUtils.clamp((pState.speed - 6) / 18, 0.25, 1.15)
-    const widthMult = pState.dashTimer > 0 ? 1.55 : pState.overdriveTimer > 0 ? 1.25 : 1.0
+    const widthMult = pState.dashTimer > 0 ? 1.55 : pState.activeLoop ? 1.35 : pState.overdriveTimer > 0 ? 1.25 : 1.0
 
     for (let i = 0; i < TRAIL_POINTS; i++) {
       const t = 1 - i / (TRAIL_POINTS - 1)
       const pt = history[i]
+      const nextPt = history[Math.min(TRAIL_POINTS - 1, i + 1)]
+      // Perpendicular Ribbon Normal in XY plane so vertical loops draw a crisp thick ribbon even going straight up/down!
+      let dxT = pt.x - nextPt.x
+      let dyT = pt.y - nextPt.y
+      const segL = Math.hypot(dxT, dyT)
+      if (segL < 1e-4) {
+        dxT = 1
+        dyT = 0
+      } else {
+        dxT /= segL
+        dyT /= segL
+      }
+      const perpX = -dyT
+      const perpY = dxT
       const halfW = 0.26 * widthMult * t * t * speedFactor
       const b = i * 6
 
-      trailPos[b + 0] = pt.x
-      trailPos[b + 1] = pt.y + halfW
-      trailPos[b + 2] = -0.05
-      trailPos[b + 3] = pt.x
-      trailPos[b + 4] = pt.y - halfW
-      trailPos[b + 5] = -0.05
+      trailPos[b + 0] = pt.x + perpX * halfW
+      trailPos[b + 1] = pt.y + perpY * halfW
+      trailPos[b + 2] = pt.z - 0.05
+      trailPos[b + 3] = pt.x - perpX * halfW
+      trailPos[b + 4] = pt.y - perpY * halfW
+      trailPos[b + 5] = pt.z - 0.05
 
       const fade = t * t * 0.88 * speedFactor
       trailCol[b + 0] = trailColorRef.current.r * fade
@@ -1293,7 +1667,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
     geometries.trail.getAttribute('position').needsUpdate = true
     geometries.trail.getAttribute('color').needsUpdate = true
 
-    // Update shockwave rings
+    // Shockwaves
     for (let i = 0; i < MAX_SHOCKWAVES; i++) {
       const sw = shockwavesRef.current[i]
       const mesh = shockwaveMeshRefs.current[i]
@@ -1308,7 +1682,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           const p = sw.age / sw.duration
           const ease = 1 - (1 - p) * (1 - p)
           mesh.visible = true
-          mesh.position.set(sw.x, sw.y, 0.05)
+          mesh.position.set(sw.x, sw.y, sw.z + 0.05)
           mesh.rotation.set(sw.rotX, sw.rotY, 0)
           mesh.scale.setScalar(0.4 + ease * sw.maxScale)
           mat.color.copy(sw.color)
@@ -1319,7 +1693,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
       }
     }
 
-    // Update spark particles
+    // Sparks
     if (sparksRef.current) {
       const pool = sparksPoolRef.current
       for (let i = 0; i < pool.length; i++) {
@@ -1380,7 +1754,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
   return (
     <>
       <color attach="background" args={['#030510']} />
-      <fog attach="fog" args={['#030510', 38, 108]} />
+      <fog attach="fog" args={['#030510', 42, 118]} />
       {envTexture && <primitive object={envTexture} attach="environment" />}
 
       <ambientLight intensity={0.45} color="#a5b4fc" />
@@ -1396,7 +1770,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         <meshBasicMaterial vertexColors transparent opacity={0.88} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Continuous Smooth Curved Monorail Track */}
+      {/* Main Continuous Smooth Monorail Track */}
       <mesh geometry={geometries.leftRail} frustumCulled={false}>
         <meshStandardMaterial
           color="#22d3ee"
@@ -1425,6 +1799,103 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         <meshBasicMaterial vertexColors transparent opacity={0.92} side={THREE.DoubleSide} />
       </mesh>
 
+      {/* Pooled 360° Helical Vertical Loops (Seamless S-curve Entry -> 360° Circle -> Exit) */}
+      {geometries.loops.map((bundle, idx) => (
+        <group
+          key={`loop-pool-${idx}`}
+          ref={(el) => {
+            loopGroupRefs.current[idx] = el
+          }}
+          visible={false}
+        >
+          <mesh geometry={bundle.leftRail} frustumCulled={false}>
+            <meshStandardMaterial
+              color="#38bdf8"
+              emissive="#06b6d4"
+              emissiveIntensity={1.25}
+              metalness={0.6}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh geometry={bundle.rightRail} frustumCulled={false}>
+            <meshStandardMaterial
+              color="#38bdf8"
+              emissive="#06b6d4"
+              emissiveIntensity={1.25}
+              metalness={0.6}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh geometry={bundle.deck} frustumCulled={false}>
+            <meshStandardMaterial color="#0f172a" metalness={0.75} roughness={0.3} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh geometry={bundle.strip} frustumCulled={false}>
+            <meshBasicMaterial color="#f472b6" transparent opacity={0.78} side={THREE.DoubleSide} />
+          </mesh>
+          {/* Glowing Loop Entry Ring */}
+          <mesh
+            ref={(el) => {
+              loopGateRefs.current[idx] = el
+            }}
+            rotation={[0, Math.PI / 2, 0]}
+          >
+            <torusGeometry args={[1.55, 0.055, 10, 32]} />
+            <meshBasicMaterial color="#22d3ee" transparent opacity={0.72} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Pooled Elevated Sky-Rail Alternate Paths (Neon Magenta-Gold High Expressways!) */}
+      {geometries.skyRails.map((bundle, idx) => (
+        <group
+          key={`skyrail-pool-${idx}`}
+          ref={(el) => {
+            skyGroupRefs.current[idx] = el
+          }}
+          visible={false}
+        >
+          <mesh geometry={bundle.leftRail} frustumCulled={false}>
+            <meshStandardMaterial
+              color="#f472b6"
+              emissive="#ec4899"
+              emissiveIntensity={1.25}
+              metalness={0.55}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh geometry={bundle.rightRail} frustumCulled={false}>
+            <meshStandardMaterial
+              color="#f472b6"
+              emissive="#ec4899"
+              emissiveIntensity={1.25}
+              metalness={0.55}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh geometry={bundle.deck} frustumCulled={false}>
+            <meshStandardMaterial color="#2e1065" metalness={0.65} roughness={0.3} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh geometry={bundle.strip} frustumCulled={false}>
+            <meshBasicMaterial color="#fde047" transparent opacity={0.75} side={THREE.DoubleSide} />
+          </mesh>
+          {/* Glowing Entry Beacon guiding players up to the Sky-Rail */}
+          <group
+            ref={(el) => {
+              skyBeaconRefs.current[idx] = el
+            }}
+          >
+            <mesh rotation={[0, 0, Math.PI / 4]}>
+              <octahedronGeometry args={[0.38, 0]} />
+              <meshBasicMaterial color="#f472b6" />
+            </mesh>
+            <mesh rotation={[0, Math.PI / 2, 0]}>
+              <torusGeometry args={[0.72, 0.04, 8, 28]} />
+              <meshBasicMaterial color="#fde047" transparent opacity={0.78} />
+            </mesh>
+          </group>
+        </group>
+      ))}
+
       <instancedMesh ref={tiesRef} args={[undefined, undefined, MAX_TIES]} frustumCulled={false}>
         <boxGeometry args={[0.14, 0.055, 0.84]} />
         <meshStandardMaterial color="#334155" metalness={0.75} roughness={0.35} />
@@ -1435,7 +1906,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         <meshStandardMaterial color="#0f172a" emissive="#0e7490" emissiveIntensity={0.28} metalness={0.6} roughness={0.4} />
       </instancedMesh>
 
-      {/* Pooled Conforming Boost Pads */}
+      {/* Pooled Boost Pads */}
       {geometries.boostPads.map((geom, idx) => (
         <mesh
           key={`pad-pool-${idx}`}
@@ -1476,6 +1947,9 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           >
             <torusGeometry args={[1.45, 0.085, 16, 48]} />
             <meshStandardMaterial
+              ref={(el) => {
+                hoopRingMatRefs.current[idx] = el
+              }}
               color="#d8b4fe"
               emissive="#a855f7"
               emissiveIntensity={1.45}
@@ -1508,7 +1982,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         </group>
       ))}
 
-      {/* Pooled 3D Powerup Beacon Pods */}
+      {/* Pooled Powerup Pods */}
       {Array.from({ length: MAX_POWERUP_PODS }).map((_, idx) => (
         <group
           key={`powerup-pod-${idx}`}
@@ -1564,7 +2038,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         </group>
       ))}
 
-      {/* Instanced Floating Golden Energy Orbs (1 draw call) */}
+      {/* Instanced Floating Golden Energy Orbs */}
       <instancedMesh ref={orbsRef} args={[undefined, undefined, MAX_ORBS]} frustumCulled={false}>
         <octahedronGeometry args={[1, 0]} />
         <meshStandardMaterial
@@ -1608,7 +2082,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         </group>
       ))}
 
-      {/* Expanding Shockwave Rings (Double Jump, Dash, Double Bounce, Portal) */}
+      {/* Expanding Shockwave Rings */}
       {Array.from({ length: MAX_SHOCKWAVES }).map((_, idx) => (
         <mesh
           key={`shockwave-${idx}`}
@@ -1632,7 +2106,7 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         </mesh>
       ))}
 
-      {/* Speed Energy Trail Ribbon */}
+      {/* 3D Speed Energy Trail Ribbon */}
       <mesh geometry={geometries.trail} frustumCulled={false}>
         <meshBasicMaterial
           vertexColors
@@ -1644,13 +2118,13 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
         />
       </mesh>
 
-      {/* Pooled Impact & Powerup Sparks */}
+      {/* Pooled Impact & Boost Sparks */}
       <instancedMesh ref={sparksRef} args={[undefined, undefined, MAX_SPARKS]} frustumCulled={false}>
         <octahedronGeometry args={[1, 0]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
 
-      {/* Gleaming Liquid-Chrome Sphere (Supports Equippable Skins & Powerup Aura) */}
+      {/* Gleaming Liquid-Chrome Sphere */}
       <group ref={sphereGroupRef}>
         <group ref={sphereRollRef}>
           <mesh>
@@ -1673,7 +2147,6 @@ export const MomentumScene: React.FC<MomentumSceneProps> = ({
           </mesh>
         </group>
 
-        {/* Outer Active Powerup Energy Halo */}
         <mesh ref={auraRingRef} visible={false}>
           <torusGeometry args={[SPHERE_RADIUS + 0.24, 0.025, 10, 40]} />
           <meshBasicMaterial

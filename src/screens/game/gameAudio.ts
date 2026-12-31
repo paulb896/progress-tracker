@@ -348,6 +348,53 @@ class GameAudioEngine {
     })
   }
 
+  playLoopClear() {
+    const ctx = this.getReadyContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const freqs = [392.0, 523.25, 659.25, 783.99, 1046.5]
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(f, now + idx * 0.032)
+      osc.frequency.exponentialRampToValueAtTime(f * 1.15, now + 0.28 + idx * 0.032)
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.032)
+      gain.gain.linearRampToValueAtTime(0.048, now + idx * 0.032 + 0.015)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34 + idx * 0.032)
+
+      osc.start(now + idx * 0.032)
+      osc.stop(now + 0.36 + idx * 0.032)
+    })
+  }
+
+  playSkyRail() {
+    const ctx = this.getReadyContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const freqs = [587.33, 880.0, 1174.66]
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(f, now + idx * 0.028)
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.028)
+      gain.gain.linearRampToValueAtTime(0.04, now + idx * 0.028 + 0.012)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22 + idx * 0.028)
+
+      osc.start(now + idx * 0.028)
+      osc.stop(now + 0.24 + idx * 0.028)
+    })
+  }
+
   playLanded(rough = false) {
     const ctx = this.getReadyContext()
     if (!ctx) return

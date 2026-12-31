@@ -82,53 +82,143 @@
 
 .momentumLayout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 350px;
+  grid-template-columns: minmax(0, 1fr) 330px;
   gap: 20px;
-  align-items: stretch;
+  align-items: start;
+}
+
+.momentumStageColumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  background: #030510;
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 28px rgba(6, 182, 212, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.momentumStageColumn.is-frozen {
+  border-color: rgba(103, 232, 249, 0.72);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 34px rgba(103, 232, 249, 0.34);
+}
+
+.momentumStageColumn.is-overdrive {
+  border-color: rgba(52, 211, 153, 0.68);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 34px rgba(52, 211, 153, 0.3);
+}
+
+.momentumStageColumn.is-dashing {
+  border-color: rgba(251, 146, 60, 0.78);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 38px rgba(251, 146, 60, 0.38);
+}
+
+.momentumStageColumn.is-skyrail {
+  border-color: rgba(244, 114, 182, 0.72);
+  box-shadow:
+    0 20px 54px rgba(2, 6, 23, 0.55),
+    0 0 34px rgba(244, 114, 182, 0.3);
 }
 
 .game-canvas-frame {
   container-type: inline-size;
   position: relative;
-  border: 1px solid rgba(6, 182, 212, 0.24);
   background: #030510;
-  min-height: 540px;
-  height: clamp(480px, 66vh, 680px);
-  border-radius: 22px;
+  min-height: 460px;
+  height: clamp(430px, 58dvh, 610px);
   overflow: hidden;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   contain: layout style paint;
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
-  box-shadow:
-    0 20px 54px rgba(2, 6, 23, 0.55),
-    0 0 28px rgba(6, 182, 212, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .game-canvas-frame.is-frozen {
-  border-color: rgba(103, 232, 249, 0.72);
-  box-shadow:
-    0 20px 54px rgba(2, 6, 23, 0.55),
-    0 0 34px rgba(103, 232, 249, 0.34),
-    inset 0 0 42px rgba(103, 232, 249, 0.2);
+  box-shadow: inset 0 0 42px rgba(103, 232, 249, 0.22);
 }
 
 .game-canvas-frame.is-overdrive {
-  border-color: rgba(52, 211, 153, 0.68);
-  box-shadow:
-    0 20px 54px rgba(2, 6, 23, 0.55),
-    0 0 34px rgba(52, 211, 153, 0.3),
-    inset 0 0 34px rgba(52, 211, 153, 0.14);
+  box-shadow: inset 0 0 34px rgba(52, 211, 153, 0.16);
 }
 
 .game-canvas-frame.is-dashing {
-  border-color: rgba(251, 146, 60, 0.78);
-  box-shadow:
-    0 20px 54px rgba(2, 6, 23, 0.55),
-    0 0 38px rgba(251, 146, 60, 0.38),
-    inset 0 0 38px rgba(251, 146, 60, 0.18);
+  box-shadow: inset 0 0 38px rgba(251, 146, 60, 0.2);
+}
+
+/* Flush Arcade Control Dock directly beneath the 3D screen */
+.momentumControlDock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(6, 11, 26, 0.98) 0%, rgba(3, 6, 18, 0.99) 100%);
+  border-top: 1px solid rgba(6, 182, 212, 0.22);
+}
+
+.momentumControlDeckGrid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr 1fr;
+  gap: 8px;
+}
+
+.game-combo-badge-inline {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.game-combo-badge-inline.is-fever {
+  background: rgba(251, 191, 36, 0.2);
+  border-color: #fbbf24;
+  color: #fde047;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.35);
+}
+
+.game-route-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(244, 114, 182, 0.2);
+  border: 1px solid rgba(244, 114, 182, 0.5);
+  color: #f9a8d4;
+}
+
+.game-route-tag.is-loop {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #67e8f9;
+}
+
+.game-route-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.85);
+}
+
+.game-route-guide-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .game-canvas-frame canvas {
@@ -1225,13 +1315,66 @@
 }
 
 @media (max-width: 960px) {
+  .momentumGamePage {
+    gap: 12px;
+    padding: 0 0 20px;
+  }
+
+  .momentumGameHeader {
+    gap: 8px;
+    padding-right: 48px;
+  }
+
   .momentumLayout {
     grid-template-columns: 1fr;
+    gap: 14px;
   }
 
   .game-canvas-frame {
-    min-height: 410px;
-    height: clamp(390px, 56vh, 520px);
+    min-height: 340px;
+    height: clamp(330px, 50dvh, 460px);
+  }
+}
+
+@media (max-width: 600px) {
+  .momentumGameHeader .heroBadge {
+    display: none;
+  }
+
+  .momentumGameHeader .runPageTitle {
+    font-size: 1.15rem;
+  }
+
+  .momentumStoreLaunchBtn,
+  .momentumSoundBtn {
+    padding: 6px 10px;
+    font-size: 11px;
+    min-height: 38px;
+  }
+
+  .momentumControlDock {
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+
+  .momentumControlDeckGrid {
+    grid-template-columns: 1.25fr 1fr 1fr;
+    gap: 6px;
+  }
+
+  .game-pump-btn,
+  .game-hop-btn,
+  .game-dash-btn {
+    min-height: 58px;
+    padding: 8px 6px;
+    font-size: 11px;
+    gap: 4px;
+    white-space: nowrap;
+    border-radius: 12px;
+  }
+
+  .game-key-hint {
+    display: none;
   }
 }
 
@@ -1247,7 +1390,7 @@
   .game-pump-btn,
   .game-hop-btn,
   .game-dash-btn {
-    min-height: 56px;
+    min-height: 60px;
   }
 }
 

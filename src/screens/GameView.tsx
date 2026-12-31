@@ -74,7 +74,7 @@ const GameCanvas = React.memo(
     return (
       <Canvas
         dpr={[1, 2]}
-        camera={{ position: [4.5, 2.6, 16.5], fov: 44, near: 0.1, far: 160 }}
+        camera={{ position: [4.5, 2.6, 16.5], fov: 44, near: 0.1, far: 165 }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
       >
         <MomentumScene
@@ -107,6 +107,9 @@ function makeInitialHud(loadout: RunLoadout): HudSnapshot {
     timeLeft: PHYSICS_CONSTANTS.INITIAL_TIME + upg.chronoBattery * 5,
     grounded: true,
     isPumping: false,
+    inLoop: false,
+    onSkyRail: false,
+    loopsCleared: 0,
     orbsCollected: 0,
     powerupsCollected: 0,
     airJumpCharges: Math.max(1, upg.airThrusters),
@@ -132,7 +135,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
   const [runId, setRunId] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
 
-  // Active loadout snapshot captured at run start (and updated live for skin preview when idle)
   const previewLoadout = useMemo(() => buildRunLoadout(store), [store])
   const [activeRunLoadout, setActiveRunLoadout] = useState<RunLoadout>(() => previewLoadout)
   const effectiveLoadout = isPlaying ? activeRunLoadout : previewLoadout
@@ -153,7 +155,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
     }
   })
 
-  // Persist store changes
   useEffect(() => {
     saveMomentumStore(store)
   }, [store])
@@ -211,7 +212,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
     inputRef.current.dashQueued = true
   }, [])
 
-  // Keyboard bindings & clean safety release
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isPlayingRef.current || isGameOverRef.current || isStoreOpenRef.current) return
@@ -288,12 +288,13 @@ export const GameView = ({ onBack }: GameViewProps) => {
     gameAudio.stopPump()
 
     const doublePointsApplied = activeRunLoadoutRef.current.activeBoosters.doublePoints
-    const pointsEarned = calculateRunPointsReward(
-      summary.finalScore,
-      summary.orbsCollected,
-      summary.powerupsCollected,
-      doublePointsApplied
-    )
+    const pointsEarned =
+      calculateRunPointsReward(
+        summary.finalScore,
+        summary.orbsCollected,
+        summary.powerupsCollected,
+        doublePointsApplied
+      ) + summary.loopsCleared * (doublePointsApplied ? 120 : 60)
 
     setStore((prev) => ({
       ...prev,
@@ -310,6 +311,7 @@ export const GameView = ({ onBack }: GameViewProps) => {
       distance: summary.finalDistance,
       orbsCollected: summary.orbsCollected,
       powerupsCollected: summary.powerupsCollected,
+      loopsCleared: summary.loopsCleared,
       timeLeft: 0,
       isPumping: false,
     }))
@@ -336,7 +338,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
     const nextLoadout = buildRunLoadout(store)
 
-    // Consume armed single-run boosters upon launching
     const consumedAny =
       nextLoadout.activeBoosters.headstartDash ||
       nextLoadout.activeBoosters.doublePoints ||
@@ -373,7 +374,6 @@ export const GameView = ({ onBack }: GameViewProps) => {
     setIsPlaying(true)
   }, [store])
 
-  // Store purchase actions
   const handleBuyUpgrade = useCallback((id: UpgradeId) => {
     gameAudio.init()
     const def = UPGRADE_CATALOG.find((u) => u.id === id)
@@ -474,6 +474,7 @@ export const GameView = ({ onBack }: GameViewProps) => {
   const isFrozen = hud.freezeTimer > 0
   const isOverdrive = hud.overdriveTimer > 0
   const isDashing = hud.dashTimer > 0
+  const isFever = hud.combo >= 5
 
   const armedBoosterLabels = BOOSTER_CATALOG.filter(
     (b) => store.armedBoosters[b.id] && store.boosters[b.id] > 0
@@ -481,7 +482,7 @@ export const GameView = ({ onBack }: GameViewProps) => {
 
   return (
     <div className="momentumGamePage">
-      {/* Header */}
+      {/* Compact Header */}
       <header className="momentumGameHeader">
         <div className="momentumGameHeaderLeft">
           <button
@@ -509,7 +510,7 @@ export const GameView = ({ onBack }: GameViewProps) => {
             title={isPlaying ? 'Finish current run to visit the Store' : 'Open Momentum Upgrade Store'}
           >
             <span aria-hidden="true">🛒</span>
-            <span>STORE · {store.points.toLocaleString()} PTS</span>
+            <span>{store.points.toLocaleString()} PTS</span>
             {canAffordAnyUpgrade && <span className="momentumStoreBadgeDot" aria-hidden="true" />}
           </button>
           <button
@@ -519,407 +520,364 @@ export const GameView = ({ onBack }: GameViewProps) => {
             aria-label={isMuted ? 'Unmute game audio' : 'Mute game audio'}
           >
             <span aria-hidden="true">{isMuted ? '🔇' : '🔊'}</span>
-            <span>{isMuted ? 'MUTED' : 'SFX ON'}</span>
+            <span>{isMuted ? 'MUTED' : 'SFX'}</span>
           </button>
         </div>
       </header>
 
-      {/* Main Responsive Grid */}
+      {/* Main Layout: Stage + Docked Controls on Left/Top, Telemetry Sidebar on Right/Below */}
       <div className="momentumLayout">
-        {/* Left: Persistent 3D WebGL Viewport */}
-        <div
-          id="game-canvas-container"
-          className={`game-canvas-frame${isDashing ? ' is-dashing' : isFrozen ? ' is-frozen' : isOverdrive ? ' is-overdrive' : ''}`}
-          onPointerDown={handleCanvasPointerDown}
-          onPointerUp={handleCanvasPointerEnd}
-          onPointerCancel={handleCanvasPointerEnd}
-          onLostPointerCapture={() => setPumpActive(false)}
+        {/* Unified 3D Viewport + Flush Mobile/Desktop Control Dock */}
+        <section
+          className={`momentumStageColumn${
+            isDashing
+              ? ' is-dashing'
+              : isFrozen
+                ? ' is-frozen'
+                : isOverdrive
+                  ? ' is-overdrive'
+                  : hud.onSkyRail
+                    ? ' is-skyrail'
+                    : ''
+          }`}
+          aria-label="Chrome Sphere Momentum game viewport and controls"
         >
-          <GameCanvas
-            isPlaying={isPlaying}
-            isGameOver={isGameOver}
-            runId={runId}
-            loadout={effectiveLoadout}
-            inputRef={inputRef}
-            onHudUpdate={handleHudUpdate}
-            onFeedback={handleFeedback}
-            onGameOver={handleGameOver}
-          />
+          <div
+            id="game-canvas-container"
+            className={`game-canvas-frame${isDashing ? ' is-dashing' : isFrozen ? ' is-frozen' : isOverdrive ? ' is-overdrive' : ''}`}
+            onPointerDown={handleCanvasPointerDown}
+            onPointerUp={handleCanvasPointerEnd}
+            onPointerCancel={handleCanvasPointerEnd}
+            onLostPointerCapture={() => setPumpActive(false)}
+          >
+            <GameCanvas
+              isPlaying={isPlaying}
+              isGameOver={isGameOver}
+              runId={runId}
+              loadout={effectiveLoadout}
+              inputRef={inputRef}
+              onHudUpdate={handleHudUpdate}
+              onFeedback={handleFeedback}
+              onGameOver={handleGameOver}
+            />
 
-          {/* Top-Left Velocity & Status */}
-          {isPlaying && (
-            <div className="game-hud-glass">
-              <div className="game-hud-label">VELOCITY</div>
-              <div
-                className={`game-speed-value${isDashing ? ' is-dashing' : hud.speed > 17 ? ' is-fast' : ''}`}
-              >
-                {kmh} <span className="game-speed-unit">km/h</span>
-              </div>
-              <div className="game-speed-bar">
-                <div
-                  className="game-speed-bar-fill"
-                  style={{
-                    width: `${speedPct}%`,
-                    background: isDashing
-                      ? 'linear-gradient(90deg, #fb923c, #fde047)'
-                      : hud.speed > 20
-                        ? 'linear-gradient(90deg, #34d399, #22d3ee)'
-                        : hud.speed > 13
-                          ? '#06b6d4'
-                          : 'rgba(148, 163, 184, 0.55)',
-                  }}
-                />
-              </div>
-              <div className="game-status-row">
-                <span className={`game-status-indicator${hud.isPumping || isDashing ? ' is-active' : ''}`}>
-                  <span className="game-status-dot" aria-hidden="true" />
-                  {isDashing ? 'DASHING' : hud.isPumping ? (hud.grounded ? 'PUMPING' : 'DIVING') : 'COASTING'}
-                </span>
-                {!hud.grounded && <span className="game-flight-tag">AIR</span>}
-              </div>
-            </div>
-          )}
-
-          {/* Top-Right Orbs, Time (Frozen aware) & Score */}
-          {isPlaying && (
-            <div className="game-hud-top-right">
-              <div className="game-mini-pill">
-                <div className="game-mini-pill-label">Orbs</div>
-                <div className="game-mini-pill-value" style={{ color: '#fde047' }}>
-                  {hud.orbsCollected}
+            {/* Top-Left Velocity, Combo & Route Indicator */}
+            {isPlaying && (
+              <div className="game-hud-glass">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span className="game-hud-label">VELOCITY</span>
+                  {hud.combo > 1 && (
+                    <span className={`game-combo-badge-inline${isFever ? ' is-fever' : ''}`}>
+                      {isFever ? `🔥 ×${hud.combo}` : `×${hud.combo}`}
+                    </span>
+                  )}
                 </div>
-              </div>
-              <div className={`game-mini-pill${isFrozen ? ' is-frozen' : ''}`}>
-                <div className="game-mini-pill-label">{isFrozen ? '❄️ Frozen' : 'Time'}</div>
                 <div
-                  className={`game-mini-pill-value${
-                    isFrozen ? ' is-frozen' : hud.timeLeft < 10 ? ' is-urgent' : ''
-                  }`}
+                  className={`game-speed-value${isDashing ? ' is-dashing' : hud.speed > 17 ? ' is-fast' : ''}`}
                 >
-                  {hud.timeLeft}s
+                  {kmh} <span className="game-speed-unit">km/h</span>
                 </div>
-              </div>
-              <div className={`game-mini-pill${isOverdrive ? ' is-overdrive' : ''}`}>
-                <div className="game-mini-pill-label">{isOverdrive ? '🔥 2× Score' : 'Score'}</div>
-                <div className="game-mini-pill-value">{hud.score}</div>
-              </div>
-            </div>
-          )}
-
-          {/* Bottom-Left Active Powerups & Charges Bar */}
-          {isPlaying && (
-            <div className="game-powerup-bar" aria-label="Active powerups">
-              {hud.airJumpCharges > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#22d3ee' } as React.CSSProperties}>
-                  <span aria-hidden="true">🪽</span>
-                  <span>AIR ×{hud.airJumpCharges}</span>
-                </div>
-              )}
-              {hud.dashCharges > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#fb923c' } as React.CSSProperties}>
-                  <span aria-hidden="true">🚀</span>
-                  <span>DASH ×{hud.dashCharges}</span>
-                </div>
-              )}
-              {hud.bounceCharges > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#f472b6' } as React.CSSProperties}>
-                  <span aria-hidden="true">🔮</span>
-                  <span>BOUNCE ×{hud.bounceCharges}</span>
-                </div>
-              )}
-              {hud.freezeTimer > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#67e8f9' } as React.CSSProperties}>
-                  <span aria-hidden="true">❄️</span>
-                  <span>FREEZE {hud.freezeTimer.toFixed(1)}s</span>
-                  <span
-                    className="game-powerup-chip-bar"
-                    style={{ width: `${Math.min(100, (hud.freezeTimer / Math.max(1, hud.freezeMax)) * 100)}%` }}
-                  />
-                </div>
-              )}
-              {hud.magnetTimer > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#a855f7' } as React.CSSProperties}>
-                  <span aria-hidden="true">🧲</span>
-                  <span>MAGNET {hud.magnetTimer.toFixed(1)}s</span>
-                  <span
-                    className="game-powerup-chip-bar"
-                    style={{ width: `${Math.min(100, (hud.magnetTimer / Math.max(1, hud.magnetMax)) * 100)}%` }}
-                  />
-                </div>
-              )}
-              {hud.overdriveTimer > 0 && (
-                <div className="game-powerup-chip" style={{ '--chip-color': '#34d399' } as React.CSSProperties}>
-                  <span aria-hidden="true">🔥</span>
-                  <span>2× OVERDRIVE {hud.overdriveTimer.toFixed(1)}s</span>
-                  <span
-                    className="game-powerup-chip-bar"
+                <div className="game-speed-bar">
+                  <div
+                    className="game-speed-bar-fill"
                     style={{
-                      width: `${Math.min(100, (hud.overdriveTimer / Math.max(1, hud.overdriveMax)) * 100)}%`,
+                      width: `${speedPct}%`,
+                      background: isDashing
+                        ? 'linear-gradient(90deg, #fb923c, #fde047)'
+                        : hud.onSkyRail
+                          ? 'linear-gradient(90deg, #f472b6, #fde047)'
+                          : hud.speed > 20
+                            ? 'linear-gradient(90deg, #34d399, #22d3ee)'
+                            : hud.speed > 13
+                              ? '#06b6d4'
+                              : 'rgba(148, 163, 184, 0.55)',
                     }}
                   />
                 </div>
-              )}
-            </div>
-          )}
+                <div className="game-status-row">
+                  <span className={`game-status-indicator${hud.isPumping || isDashing ? ' is-active' : ''}`}>
+                    <span className="game-status-dot" aria-hidden="true" />
+                    {isDashing ? 'DASHING' : hud.isPumping ? (hud.grounded ? 'PUMPING' : 'DIVING') : 'COASTING'}
+                  </span>
+                  {hud.inLoop ? (
+                    <span className="game-route-tag is-loop">360° LOOP</span>
+                  ) : hud.onSkyRail ? (
+                    <span className="game-route-tag">SKY RAIL</span>
+                  ) : !hud.grounded ? (
+                    <span className="game-flight-tag">AIR</span>
+                  ) : null}
+                </div>
+              </div>
+            )}
 
-          {/* Landing / Powerup Feedback */}
-          {feedback && (
-            <div
-              key={feedback.id}
-              className="game-feedback-banner"
-              style={{
-                color: feedback.color,
-                textShadow: `0 0 18px ${feedback.color}`,
-              }}
-            >
-              {feedback.text}
-            </div>
-          )}
+            {/* Top-Right Orbs, Time & Score */}
+            {isPlaying && (
+              <div className="game-hud-top-right">
+                <div className="game-mini-pill">
+                  <div className="game-mini-pill-label">Orbs</div>
+                  <div className="game-mini-pill-value" style={{ color: '#fde047' }}>
+                    {hud.orbsCollected}
+                  </div>
+                </div>
+                <div className={`game-mini-pill${isFrozen ? ' is-frozen' : ''}`}>
+                  <div className="game-mini-pill-label">{isFrozen ? '❄️ Frozen' : 'Time'}</div>
+                  <div
+                    className={`game-mini-pill-value${
+                      isFrozen ? ' is-frozen' : hud.timeLeft < 10 ? ' is-urgent' : ''
+                    }`}
+                  >
+                    {hud.timeLeft}s
+                  </div>
+                </div>
+                <div className={`game-mini-pill${isOverdrive ? ' is-overdrive' : ''}`}>
+                  <div className="game-mini-pill-label">{isOverdrive ? '🔥 2×' : 'Score'}</div>
+                  <div className="game-mini-pill-value">{hud.score}</div>
+                </div>
+              </div>
+            )}
 
-          {/* Deterministic Victory Confetti */}
-          {isGameOver && isVictory && (
-            <div className="game-confetti-layer" aria-hidden="true">
-              {CONFETTI_ITEMS.map((item) => (
-                <span
-                  key={item.id}
-                  className="game-confetti-piece"
-                  style={{
-                    left: `${item.leftPct}%`,
-                    animationDuration: `${item.durationSec}s`,
-                    animationDelay: `${item.delaySec}s`,
-                  }}
-                >
-                  {item.emoji}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Start / Game Over Overlay */}
-          {!isPlaying && (
-            <div className="game-overlay-frost">
-              {isGameOver && lastRunSummary ? (
-                <>
-                  <div className={`game-over-card${isVictory ? ' victory' : ''}`}>
-                    <div
+            {/* Bottom-Left Active Powerups Bar */}
+            {isPlaying && (
+              <div className="game-powerup-bar" aria-label="Active powerups">
+                {hud.airJumpCharges > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#22d3ee' } as React.CSSProperties}>
+                    <span aria-hidden="true">🪽</span>
+                    <span>AIR ×{hud.airJumpCharges}</span>
+                  </div>
+                )}
+                {hud.dashCharges > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#fb923c' } as React.CSSProperties}>
+                    <span aria-hidden="true">🚀</span>
+                    <span>DASH ×{hud.dashCharges}</span>
+                  </div>
+                )}
+                {hud.bounceCharges > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#f472b6' } as React.CSSProperties}>
+                    <span aria-hidden="true">🔮</span>
+                    <span>BOUNCE ×{hud.bounceCharges}</span>
+                  </div>
+                )}
+                {hud.freezeTimer > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#67e8f9' } as React.CSSProperties}>
+                    <span aria-hidden="true">❄️</span>
+                    <span>FREEZE {hud.freezeTimer.toFixed(1)}s</span>
+                    <span
+                      className="game-powerup-chip-bar"
+                      style={{ width: `${Math.min(100, (hud.freezeTimer / Math.max(1, hud.freezeMax)) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                {hud.magnetTimer > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#a855f7' } as React.CSSProperties}>
+                    <span aria-hidden="true">🧲</span>
+                    <span>MAGNET {hud.magnetTimer.toFixed(1)}s</span>
+                    <span
+                      className="game-powerup-chip-bar"
+                      style={{ width: `${Math.min(100, (hud.magnetTimer / Math.max(1, hud.magnetMax)) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                {hud.overdriveTimer > 0 && (
+                  <div className="game-powerup-chip" style={{ '--chip-color': '#34d399' } as React.CSSProperties}>
+                    <span aria-hidden="true">🔥</span>
+                    <span>2× OVERDRIVE {hud.overdriveTimer.toFixed(1)}s</span>
+                    <span
+                      className="game-powerup-chip-bar"
                       style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        letterSpacing: '0.14em',
-                        textTransform: 'uppercase',
-                        color: isVictory ? '#34d399' : 'rgba(148, 163, 184, 0.75)',
-                        marginBottom: 4,
+                        width: `${Math.min(100, (hud.overdriveTimer / Math.max(1, hud.overdriveMax)) * 100)}%`,
                       }}
-                    >
-                      {isVictory ? '✦ NEW RECORD ✦' : 'SESSION COMPLETE'}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 40,
-                        fontWeight: 900,
-                        fontFamily: "'Share Tech Mono', monospace",
-                        color: isVictory ? '#34d399' : '#e0f2fe',
-                        lineHeight: 1,
-                        margin: '4px 0 6px',
-                      }}
-                    >
-                      {isVictory ? 'Hs' : 'Gp'}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: 800,
-                        color: isVictory ? '#6ee7b7' : '#22d3ee',
-                        marginBottom: 14,
-                      }}
-                    >
-                      {isVictory ? '🏆 NEW HIGH SCORE!' : 'RUN FINISHED'}
-                    </div>
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
-                    <div className="game-over-stats">
-                      <div className="game-over-stat-box">
-                        <div className="game-hud-label">DIST</div>
-                        <div className="game-over-stat-val">{lastRunSummary.finalDistance}m</div>
+            {/* Landing / Loop / Sky-Rail / Powerup Feedback */}
+            {feedback && (
+              <div
+                key={feedback.id}
+                className="game-feedback-banner"
+                style={{
+                  color: feedback.color,
+                  textShadow: `0 0 18px ${feedback.color}`,
+                }}
+              >
+                {feedback.text}
+              </div>
+            )}
+
+            {/* Victory Confetti */}
+            {isGameOver && isVictory && (
+              <div className="game-confetti-layer" aria-hidden="true">
+                {CONFETTI_ITEMS.map((item) => (
+                  <span
+                    key={item.id}
+                    className="game-confetti-piece"
+                    style={{
+                      left: `${item.leftPct}%`,
+                      animationDuration: `${item.durationSec}s`,
+                      animationDelay: `${item.delaySec}s`,
+                    }}
+                  >
+                    {item.emoji}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Start / Game Over Overlay */}
+            {!isPlaying && (
+              <div className="game-overlay-frost">
+                {isGameOver && lastRunSummary ? (
+                  <>
+                    <div className={`game-over-card${isVictory ? ' victory' : ''}`}>
+                      <div
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.14em',
+                          textTransform: 'uppercase',
+                          color: isVictory ? '#34d399' : 'rgba(148, 163, 184, 0.75)',
+                          marginBottom: 4,
+                        }}
+                      >
+                        {isVictory ? '✦ NEW RECORD ✦' : 'SESSION COMPLETE'}
                       </div>
-                      <div className="game-over-stat-box">
-                        <div className="game-hud-label">SCORE</div>
-                        <div className="game-over-stat-val">{lastRunSummary.finalScore}</div>
+                      <div
+                        style={{
+                          fontSize: 38,
+                          fontWeight: 900,
+                          fontFamily: "'Share Tech Mono', monospace",
+                          color: isVictory ? '#34d399' : '#e0f2fe',
+                          lineHeight: 1,
+                          margin: '4px 0 6px',
+                        }}
+                      >
+                        {isVictory ? 'Hs' : 'Gp'}
                       </div>
-                      <div className="game-over-stat-box">
-                        <div className="game-hud-label">ORBS</div>
-                        <div className="game-over-stat-val" style={{ color: '#fde047' }}>
-                          {lastRunSummary.orbsCollected}
+                      <div
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 800,
+                          color: isVictory ? '#6ee7b7' : '#22d3ee',
+                          marginBottom: 14,
+                        }}
+                      >
+                        {isVictory ? '🏆 NEW HIGH SCORE!' : 'RUN FINISHED'}
+                      </div>
+
+                      <div className="game-over-stats">
+                        <div className="game-over-stat-box">
+                          <div className="game-hud-label">DIST</div>
+                          <div className="game-over-stat-val">{lastRunSummary.finalDistance}m</div>
+                        </div>
+                        <div className="game-over-stat-box">
+                          <div className="game-hud-label">SCORE</div>
+                          <div className="game-over-stat-val">{lastRunSummary.finalScore}</div>
+                        </div>
+                        <div className="game-over-stat-box">
+                          <div className="game-hud-label">LOOPS / ORBS</div>
+                          <div className="game-over-stat-val" style={{ color: '#fde047' }}>
+                            {lastRunSummary.loopsCleared}🔄 · {lastRunSummary.orbsCollected}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="game-reward-banner">
+                        <span>
+                          ⚡ POINTS EARNED{lastRunSummary.doublePointsApplied ? ' (2× CHIP!)' : ''}
+                        </span>
+                        <span>+{lastRunSummary.pointsEarned.toLocaleString()} PTS</span>
+                      </div>
+                    </div>
+                    <div className="game-overlay-actions" style={{ marginTop: 16 }}>
+                      <button type="button" className="game-btn-primary" onClick={startRide}>
+                        ↻ Ride Again
+                      </button>
+                      <button type="button" className="game-btn-secondary" onClick={openStore}>
+                        🛒 Store ({store.points.toLocaleString()} Pts)
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="game-title-neon">CHROME SPHERE RIDER</div>
+                    <p className="game-intro-copy">
+                      Whip through <strong>360° vertical loops</strong>, leap onto elevated magenta{' '}
+                      <strong>Sky-Rails</strong> for bonus orbs &amp; sky portals, and upgrade your chrome sphere in the
+                      Store!
+                    </p>
+
+                    <div className="game-instruction-card">
+                      <div className="game-instruction-title">ROUTES &amp; CONTROLS</div>
+                      <div className="game-instruction-row">
+                        <div className="game-instruction-icon" aria-hidden="true">
+                          🔄
+                        </div>
+                        <div>
+                          <strong style={{ color: '#22d3ee' }}>360° Loops &amp; Sky-Rails</strong> — Hit loops low for
+                          speed surges, or jump high onto magenta Sky-Rails!
+                        </div>
+                      </div>
+                      <div className="game-instruction-row">
+                        <div className="game-instruction-icon" aria-hidden="true">
+                          ⚡
+                        </div>
+                        <div>
+                          <strong style={{ color: '#f8fafc' }}>Pump / Dive</strong> (Space / ↓ / Hold) ·{' '}
+                          <strong style={{ color: '#22d3ee' }}>Air Jump</strong> (W / ↑) ·{' '}
+                          <strong style={{ color: '#fb923c' }}>Dash</strong> (Shift / E / →)
                         </div>
                       </div>
                     </div>
 
-                    <div className="game-reward-banner">
-                      <span>
-                        ⚡ POINTS EARNED{lastRunSummary.doublePointsApplied ? ' (2× CHIP!)' : ''}
-                      </span>
-                      <span>+{lastRunSummary.pointsEarned.toLocaleString()} PTS</span>
+                    <div className="game-powerup-legend" aria-label="Powerups on track">
+                      {POWERUP_LIST.map((kind) => {
+                        const meta = POWERUP_META[kind]
+                        return (
+                          <span
+                            key={kind}
+                            className="game-powerup-pill"
+                            style={{ '--pill-color': meta.color } as React.CSSProperties}
+                          >
+                            <span aria-hidden="true">{meta.icon}</span>
+                            <span>{meta.name}</span>
+                          </span>
+                        )
+                      })}
                     </div>
-                  </div>
-                  <div className="game-overlay-actions" style={{ marginTop: 18 }}>
-                    <button type="button" className="game-btn-primary" onClick={startRide}>
-                      ↻ Ride Again
-                    </button>
-                    <button type="button" className="game-btn-secondary" onClick={openStore}>
-                      🛒 Store ({store.points.toLocaleString()} Pts)
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="game-title-neon">CHROME SPHERE RIDER</div>
-                  <p className="game-intro-copy">
-                    Carve endless synthwave rails, grab powerup pods &amp; golden orbs, and spend Points in the Store
-                    on permanent upgrades, boosters, and chrome skins.
-                  </p>
 
-                  <div className="game-instruction-card">
-                    <div className="game-instruction-title">CONTROLS</div>
-                    <div className="game-instruction-row">
-                      <div className="game-instruction-icon" aria-hidden="true">
-                        ⚡
+                    {armedBoosterLabels.length > 0 && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: '#6ee7b7',
+                          marginBottom: 10,
+                          fontFamily: "'Share Tech Mono', monospace",
+                        }}
+                      >
+                        ARMED: {armedBoosterLabels.map((b) => `${b.icon} ${b.name}`).join(' · ')}
                       </div>
-                      <div>
-                        <strong style={{ color: '#f8fafc' }}>Hold Space / ↓ / Touch</strong> —{' '}
-                        <span style={{ color: '#34d399' }}>Pump</span> downhills &amp;{' '}
-                        <span style={{ color: '#c084fc' }}>Dive</span> · Release at crests to fly
-                      </div>
+                    )}
+
+                    <div className="game-overlay-actions">
+                      <button type="button" className="game-btn-primary" onClick={startRide}>
+                        ▶ Begin Ride
+                      </button>
+                      <button type="button" className="game-btn-secondary" onClick={openStore}>
+                        🛒 Store ({store.points.toLocaleString()} Pts)
+                      </button>
                     </div>
-                    <div className="game-instruction-row">
-                      <div className="game-instruction-icon" aria-hidden="true">
-                        🪽
-                      </div>
-                      <div>
-                        <strong style={{ color: '#f8fafc' }}>W / ↑ / Hop</strong> — Rail Hop &amp;{' '}
-                        <span style={{ color: '#22d3ee' }}>Double Jump</span> in mid-air
-                      </div>
-                    </div>
-                    <div className="game-instruction-row">
-                      <div className="game-instruction-icon" aria-hidden="true">
-                        🚀
-                      </div>
-                      <div>
-                        <strong style={{ color: '#f8fafc' }}>Shift / E / → / Dash</strong> — Fire{' '}
-                        <span style={{ color: '#fb923c' }}>Hyper Dash</span> surge
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Powerup Legend */}
-                  <div className="game-powerup-legend" aria-label="Powerups on track">
-                    {POWERUP_LIST.map((kind) => {
-                      const meta = POWERUP_META[kind]
-                      return (
-                        <span
-                          key={kind}
-                          className="game-powerup-pill"
-                          style={{ '--pill-color': meta.color } as React.CSSProperties}
-                        >
-                          <span aria-hidden="true">{meta.icon}</span>
-                          <span>{meta.name}</span>
-                        </span>
-                      )
-                    })}
-                  </div>
-
-                  {armedBoosterLabels.length > 0 && (
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: '#6ee7b7',
-                        marginBottom: 12,
-                        fontFamily: "'Share Tech Mono', monospace",
-                      }}
-                    >
-                      ARMED: {armedBoosterLabels.map((b) => `${b.icon} ${b.name}`).join(' · ')}
-                    </div>
-                  )}
-
-                  <div className="game-overlay-actions">
-                    <button type="button" className="game-btn-primary" onClick={startRide}>
-                      ▶ Begin Ride
-                    </button>
-                    <button type="button" className="game-btn-secondary" onClick={openStore}>
-                      🛒 Store ({store.points.toLocaleString()} Pts)
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Telemetry, Wallet & Action Controls */}
-        <aside className="game-sidebar">
-          <div className="game-hud-card" style={{ flex: 1 }}>
-            <div className="game-hud-card-top">
-              <span style={{ fontSize: 10, fontWeight: 700, color: '#22d3ee' }}>Fm · 100</span>
-              <span className="game-hud-label">MOMENTUM LAB</span>
-            </div>
-
-            <div className="game-combo-block">
-              <div className="game-hud-label" style={{ marginBottom: 4 }}>
-                FLOW MULTIPLIER
+                  </>
+                )}
               </div>
-              <div className={`game-combo-value${hud.combo > 1 ? ' is-boosted' : ''}`}>×{hud.combo}</div>
-            </div>
-
-            <div className="game-stat-row">
-              <div className="game-stat-col">
-                <div className="game-hud-label">Distance</div>
-                <div className="game-hud-value" style={{ color: '#22d3ee' }}>
-                  {hud.distance}m
-                </div>
-              </div>
-              <div className="game-stat-col">
-                <div className="game-hud-label">{isFrozen ? 'Frozen' : 'Time'}</div>
-                <div
-                  className="game-hud-value"
-                  style={{
-                    color: isFrozen ? '#67e8f9' : hud.timeLeft < 10 ? '#fb7185' : '#e0f2fe',
-                  }}
-                >
-                  {hud.timeLeft}s
-                </div>
-              </div>
-              <div className="game-stat-col">
-                <div className="game-hud-label">Score</div>
-                <div className="game-hud-value">{hud.score}</div>
-              </div>
-            </div>
+            )}
           </div>
 
-          <div className="game-hud-card">
-            <div className="game-hud-card-top">
-              <span style={{ fontSize: 10, fontWeight: 700, color: '#c084fc' }}>Hi · {highScore}</span>
-              <span className="game-hud-label">POINTS &amp; CONTROLS</span>
-            </div>
-
-            {/* Points Wallet Row */}
-            <div className="game-wallet-row">
-              <div>
-                <div className="game-hud-label" style={{ color: '#fde68a' }}>
-                  STORE POINTS
-                </div>
-                <div className="game-wallet-pts">⚡ {store.points.toLocaleString()}</div>
-              </div>
-              <button
-                type="button"
-                className="game-wallet-store-btn"
-                onClick={openStore}
-                disabled={isPlaying}
-              >
-                {isPlaying ? 'IN RUN' : '🛒 UPGRADE'}
-              </button>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="game-controls-stack">
+          {/* Flush Ergonomic Action Control Dock — RIGHT beneath the 3D viewport! */}
+          <div className="momentumControlDock" role="group" aria-label="Game action controls">
+            <div className="momentumControlDeckGrid">
               <button
                 type="button"
                 className={`game-pump-btn${hud.isPumping ? ' active' : ''}`}
@@ -936,39 +894,115 @@ export const GameView = ({ onBack }: GameViewProps) => {
                 onPointerCancel={() => setPumpActive(false)}
                 onLostPointerCapture={() => setPumpActive(false)}
               >
-                {hud.isPumping ? '⚡ PUMP / DIVE ACTIVE' : 'HOLD TO PUMP & DIVE'}
+                {hud.isPumping ? '⚡ PUMPING' : '⚡ PUMP / DIVE'}
               </button>
 
-              <div className="game-action-split">
-                <button
-                  type="button"
-                  className="game-hop-btn"
-                  onPointerDown={(e) => {
-                    e.preventDefault()
-                    triggerHop()
-                  }}
-                  aria-label="Hop or double jump"
-                >
-                  <span>🪽 {hud.grounded ? 'HOP' : 'AIR JUMP'}</span>
-                  <span className="game-charge-pill">×{hud.airJumpCharges}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`game-dash-btn${hud.dashCharges > 0 ? ' is-ready' : ''}`}
-                  disabled={!isPlaying || hud.dashCharges <= 0}
-                  onPointerDown={(e) => {
-                    e.preventDefault()
-                    triggerDash()
-                  }}
-                  aria-label="Hyper dash"
-                >
-                  <span>🚀 DASH</span>
-                  <span className="game-charge-pill">×{hud.dashCharges}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                className="game-hop-btn"
+                onPointerDown={(e) => {
+                  e.preventDefault()
+                  triggerHop()
+                }}
+                aria-label="Hop or double jump"
+              >
+                <span>🪽 {hud.grounded ? 'HOP' : 'AIR'}</span>
+                <span className="game-charge-pill">×{hud.airJumpCharges}</span>
+              </button>
 
-              <div className="game-key-hint">
-                <strong>Space/↓</strong> Pump · <strong>W/↑</strong> Double Jump · <strong>Shift/E/→</strong> Dash
+              <button
+                type="button"
+                className={`game-dash-btn${hud.dashCharges > 0 && isPlaying ? ' is-ready' : ''}`}
+                disabled={!isPlaying || hud.dashCharges <= 0}
+                onPointerDown={(e) => {
+                  e.preventDefault()
+                  triggerDash()
+                }}
+                aria-label="Hyper dash"
+              >
+                <span>🚀 DASH</span>
+                <span className="game-charge-pill">×{hud.dashCharges}</span>
+              </button>
+            </div>
+            <div className="game-key-hint">
+              <strong>Space / ↓</strong> Pump &amp; Dive · <strong>W / ↑</strong> Hop / Double Jump ·{' '}
+              <strong>Shift / E / →</strong> Hyper Dash
+            </div>
+          </div>
+        </section>
+
+        {/* Right Sidebar (Desktop) / Compact Stats Below Controls (Mobile) */}
+        <aside className="game-sidebar">
+          <div className="game-hud-card">
+            <div className="game-hud-card-top">
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#22d3ee' }}>Fm · 100</span>
+              <span className="game-hud-label">MOMENTUM LAB</span>
+            </div>
+
+            <div className="game-combo-block">
+              <div className="game-hud-label" style={{ marginBottom: 4 }}>
+                {isFever ? '🔥 FLOW FEVER (1.25×)' : 'FLOW MULTIPLIER'}
+              </div>
+              <div className={`game-combo-value${hud.combo > 1 ? ' is-boosted' : ''}`}>×{hud.combo}</div>
+            </div>
+
+            <div className="game-stat-row">
+              <div className="game-stat-col">
+                <div className="game-hud-label">Distance</div>
+                <div className="game-hud-value" style={{ color: '#22d3ee' }}>
+                  {hud.distance}m
+                </div>
+              </div>
+              <div className="game-stat-col">
+                <div className="game-hud-label">Loops</div>
+                <div className="game-hud-value" style={{ color: '#f472b6' }}>
+                  {hud.loopsCleared}
+                </div>
+              </div>
+              <div className="game-stat-col">
+                <div className="game-hud-label">Score</div>
+                <div className="game-hud-value">{hud.score}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="game-hud-card">
+            <div className="game-hud-card-top">
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#c084fc' }}>Hi · {highScore}</span>
+              <span className="game-hud-label">ARMORY &amp; ROUTES</span>
+            </div>
+
+            <div className="game-wallet-row">
+              <div>
+                <div className="game-hud-label" style={{ color: '#fde68a' }}>
+                  STORE POINTS
+                </div>
+                <div className="game-wallet-pts">⚡ {store.points.toLocaleString()}</div>
+              </div>
+              <button
+                type="button"
+                className="game-wallet-store-btn"
+                onClick={openStore}
+                disabled={isPlaying}
+              >
+                {isPlaying ? 'IN RUN' : '🛒 STORE'}
+              </button>
+            </div>
+
+            <div className="game-route-guide">
+              <div className="game-route-guide-row">
+                <span aria-hidden="true">🔄</span>
+                <span>
+                  <strong style={{ color: '#22d3ee' }}>360° Loops:</strong> Stay low to rocket upside-down through
+                  golden orb rings (+3s).
+                </span>
+              </div>
+              <div className="game-route-guide-row">
+                <span aria-hidden="true">✨</span>
+                <span>
+                  <strong style={{ color: '#f472b6' }}>Sky-Rails:</strong> Double-jump up onto magenta expressways
+                  for bonus powerups &amp; Sky Portals!
+                </span>
               </div>
             </div>
           </div>
